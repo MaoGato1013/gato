@@ -5050,14 +5050,11 @@ function applyOrderTypeUI(type) {
 function openOrderForm(id = null, defaults = {}) {
   state.modal = { type: 'orderForm', id: id || null, defaults };
   renderModal();
+  if (!id) $('#orderFormTitle')?.focus({ preventScroll: true });
   setTimeout(() => {
     syncOrderConflict();
     applyOrderTypeUI($('#orderType')?.value || 'portrait');
     updateOrderTimeDisplay();
-    if (!id) {
-      const el = $('#orderClientRole');
-      if (el) el.focus();
-    }
   }, 50);
 }
 
@@ -5776,7 +5773,7 @@ function orderFormHTML(m) {
   const moreOpen = !!(o && (String(v.notes || '').trim() || String(v.wechat || '').trim()));
   const inner = `<form data-form="order" data-id="${o ? o.id : ''}">
     <div class="modal-head">
-      <div><p class="eyebrow">${o ? 'EDIT BOOKING' : 'NEW BOOKING'}</p><h2>${o ? '编辑排单' : '新增排单'}</h2></div>
+      <div><p class="eyebrow">${o ? 'EDIT BOOKING' : 'NEW BOOKING'}</p><h2 id="orderFormTitle" tabindex="-1">${o ? '编辑排单' : '新增排单'}</h2></div>
       <div class="order-head-actions">
         <div class="order-type-switch" role="group" aria-label="排单类型">
           <button type="button" class="order-type-btn${v.orderType === 'portrait' ? ' on' : ''}" data-action="order-type" data-type="portrait">正片</button>
@@ -6892,6 +6889,11 @@ function onboardingHTML(m) {
 
 function changelogHTML() {
   const items = [
+    {
+      v: 'v2.8.1',
+      tag: '排单输入',
+      notes: ['打开「新增排单」时可以先浏览表单，点输入框时才弹出键盘。'],
+    },
     {
       v: 'v2.8.0',
       tag: 'macOS 风格 UI',
