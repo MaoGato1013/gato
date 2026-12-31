@@ -1,0 +1,4 @@
+// Gato · 手机离线版（Android WebView 壳）
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

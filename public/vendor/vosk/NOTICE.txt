@@ -1,0 +1,11 @@
+Vosk offline speech recognition assets
+=====================================
+
+- vosk.js: vosk-browser 0.0.8 (https://github.com/ccoreilly/vosk-browser)
+  License: Apache-2.0 (see LICENSE-APACHE.txt)
+- model.bin: Vosk Model for Chinese "vosk-model-small-cn-0.22"
+  Source: https://alphacephei.com/vosk/models
+  License: Apache-2.0 (Vosk models; see LICENSE-APACHE.txt / upstream page)
+  Packaged as a gzip tar with root folder `model/` for vosk-browser.
+
+This offline model is bundled in the APK for on-device voice-to-text; no network or API key is used.
