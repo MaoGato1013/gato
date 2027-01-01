@@ -1,6 +1,6 @@
 {
   "name": "gato-studio",
-  "version": "2.8.1",
+  "version": "2.9.0",
   "private": true,
   "type": "module",
   "description": "Gato · 摄影工作台：个人摄影排单与动作参考管理（本地运行，电脑 + 手机共用）",
@@ -8,5 +8,5 @@
     "start": "node start.mjs",
     "serve": "node server.mjs"
   },
-  "webVersionCode": 44
+  "webVersionCode": 45
 }

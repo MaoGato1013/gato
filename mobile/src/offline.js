@@ -18,7 +18,16 @@
     );
 
   /* ------------------------------ 状态 ------------------------------ */
+  var workspace = 'photo';
+  var makeupStyles = [];
+  var makeupColors = [];
+  var writes = Promise.resolve();
+  var revision = 0;
+  var pendingImages = null;
   var db = null;
+  function storeKey(key, board = workspace) {
+    return board === 'makeup' ? 'makeup/' + key : key;
+  }
   var snapshot = null;
   var queue = [];
   var config = { serverUrl: '', tempSeq: 0, lastSyncAt: 0 };
@@ -97,19 +106,19 @@
     var p = function (n) { return String(n).padStart(2, '0'); };
     return x.getFullYear() + '-' + p(x.getMonth() + 1) + '-' + p(x.getDate());
   }
-  function freshSnapshot() {
+  function freshSnapshot(board = workspace) {
     return {
       settings: { studio_name: 'Gato', ai_enabled: false, ai_base_url: '', ai_model: '', ai_key_set: false, ai_key_hint: '' },
       packages: [],
       orders: [],
       poses: [],
       collections: [],
-      categories: DEFAULT_CATEGORIES.slice(),
-      poseTypes: DEFAULT_POSE_TYPES.slice(),
+      categories: (board === 'makeup' ? makeupStyles : DEFAULT_CATEGORIES).slice(),
+      poseTypes: (board === 'makeup' ? makeupColors : DEFAULT_POSE_TYPES).slice(),
     };
   }
   function mobileInfo() {
-    return { app: 'shiguang-studio', version: '2.8.1', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
+    return { app: 'shiguang-studio', version: '2.9.0', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
   }
 
   /* ------------------------------ IndexedDB ------------------------------ */
@@ -125,10 +134,10 @@
       req.onerror = function () { reject(req.error || new Error('无法打开本地数据库')); };
     });
   }
-  function idbGet(store, key) {
+  function idbGet(store, key, board = workspace) {
     return new Promise(function (resolve, reject) {
       var tx = db.transaction(store, 'readonly');
-      var r = tx.objectStore(store).get(key);
+      var r = tx.objectStore(store).get(storeKey(key, board));
       r.onsuccess = function () { resolve(r.result); };
       r.onerror = function () { reject(r.error); };
     });
@@ -136,7 +145,7 @@
   function idbPut(store, key, value) {
     return new Promise(function (resolve, reject) {
       var tx = db.transaction(store, 'readwrite');
-      tx.objectStore(store).put(value, key);
+      tx.objectStore(store).put(value, storeKey(key));
       tx.oncomplete = function () { resolve(); };
       tx.onerror = function () { reject(tx.error || new Error('本地数据保存失败')); };
       tx.onabort = function () { reject(tx.error || new Error('本地数据保存失败')); };
@@ -145,20 +154,11 @@
   function idbDelete(store, key) {
     return new Promise(function (resolve, reject) {
       var tx = db.transaction(store, 'readwrite');
-      tx.objectStore(store).delete(key);
+      tx.objectStore(store).delete(storeKey(key));
       tx.oncomplete = function () { resolve(); };
       tx.onerror = function () { reject(tx.error); };
     });
   }
-  function idbKeys(store) {
-    return new Promise(function (resolve, reject) {
-      var tx = db.transaction(store, 'readonly');
-      var r = tx.objectStore(store).getAllKeys();
-      r.onsuccess = function () { resolve(r.result || []); };
-      r.onerror = function () { reject(r.error); };
-    });
-  }
-
   /* ------------------------------ 图片缓存 / ObjectURL ------------------------------ */
   function invalidateImage(key) {
     var old = urlValues.get(key);
@@ -183,11 +183,13 @@
     return p;
   }
   async function storeImage(key, blob) {
+    if (pendingImages) { pendingImages.set(key, blob); return; }
     invalidateImage(key);
     await idbPut('images', key, { blob: blob });
     imageKeySet.add(key);
   }
   async function removeImage(key) {
+    if (pendingImages) { pendingImages.set(key, null); return; }
     invalidateImage(key);
     imageKeySet.delete(key);
     try { await idbDelete('images', key); } catch (e) { /* ignore */ }
@@ -210,6 +212,8 @@
       }),
     );
     return {
+      workspace,
+      otherBusySlots: await otherBusySlots(),
       settings: clone(s.settings || {}),
       info: mobileInfo(),
       packages: clone(s.packages || []),
@@ -232,7 +236,33 @@
     await idbPut('kv', 'config', config);
   }
   async function commitState() {
-    await Promise.all([saveSnapshot(), saveOutbox(), saveConfig()]);
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['kv', 'images'], 'readwrite');
+      const kv = tx.objectStore('kv');
+      const images = tx.objectStore('images');
+      const current = kv.get(storeKey('revision'));
+      let stale = false;
+      current.onsuccess = () => {
+        if ((current.result || 0) !== revision) { stale = true; tx.abort(); return; }
+        for (const [key, blob] of pendingImages || []) {
+          if (blob) images.put({blob}, storeKey(key));
+          else images.delete(storeKey(key));
+        }
+        kv.put(snapshot, storeKey('snapshot'));
+        kv.put({ queue, idMap }, storeKey('outbox'));
+        kv.put(config, storeKey('config'));
+        kv.put(revision + 1, storeKey('revision'));
+      };
+      tx.oncomplete = () => {
+        revision++;
+        for (const [key, blob] of pendingImages || []) {
+          invalidateImage(key);
+          if (blob) imageKeySet.add(key); else imageKeySet.delete(key);
+        }
+        resolve();
+      };
+      tx.onabort = () => reject(stale ? new Error('此板块已在其他窗口更新，请重新打开表单后保存') : tx.error || new Error('本地保存失败'));
+    });
   }
   function nextTempId() {
     config.tempSeq = (config.tempSeq || 0) - 1;
@@ -863,10 +893,18 @@
       throw new Error('请求地址不正确');
     }
     var seg = u.pathname.split('/').filter(Boolean).map(function (x) { return decodeURIComponent(x); });
-    var result = await routeLocal(method, seg, u, body);
-    await commitState();
-    scheduleSync(300);
-    return result;
+    pendingImages = new Map();
+    try {
+      var result = await routeLocal(method, seg, u, body);
+      await commitState();
+      scheduleSync(300);
+      return result;
+    } catch (error) {
+      await readWorkspace();
+      throw error;
+    } finally {
+      pendingImages = null;
+    }
   }
 
   /* ------------------------------ 同步：ID 映射 / 重放队列 ------------------------------ */
@@ -1169,48 +1207,81 @@
   }
 
   /* ------------------------------ 对外 API ------------------------------ */
+  async function otherBusySlots() {
+    const other = await idbGet('kv', 'snapshot', workspace === 'photo' ? 'makeup' : 'photo');
+    return (other?.orders || []).filter(o => o.status !== 'cancelled')
+      .map(({date, startTime, endTime}) => ({date, startTime, endTime}));
+  }
+
   async function api(url, opts) {
     opts = opts || {};
     var method = String(opts.method || 'GET').toUpperCase();
     var body = opts.body;
+    if (url === '/api/other-busy' && method === 'GET') return otherBusySlots();
     if (url === '/api/bootstrap' && method === 'GET') {
+      await writes;
+      if ((await idbGet('kv', 'revision') || 0) !== revision) await readWorkspace();
       return materialize(snapshot);
     }
     if (url.indexOf('/api/ai/') === 0 || /\/ai-tag(\?|$)/.test(url)) {
       return aiForward(url, method, body);
     }
-    return localHandle(method, url, body);
+    if (backingUp) throw new Error('正在处理备份，请稍候');
+    const op = writes.then(() => localHandle(method, url, body));
+    writes = op.catch(() => {});
+    return op;
+  }
+
+  async function readWorkspace() {
+    const saved = await new Promise((resolve, reject) => {
+      const record = {};
+      const tx = db.transaction(['kv', 'images'], 'readonly');
+      for (const key of ['snapshot', 'outbox', 'config', 'revision']) {
+        const req = tx.objectStore('kv').get(storeKey(key));
+        req.onsuccess = () => { record[key] = req.result; };
+      }
+      const keys = tx.objectStore('images').getAllKeys();
+      tx.oncomplete = () => resolve({ ...record, keys: keys.result });
+      tx.onabort = () => reject(tx.error || new Error('无法读取板块资料'));
+    });
+    for (const key of urlValues.keys()) invalidateImage(key);
+    urlPromises.clear();
+    revision = saved.revision || 0;
+    snapshot = saved.snapshot || freshSnapshot();
+    queue = saved.outbox?.queue || [];
+    idMap = saved.outbox?.idMap || emptyIdMap();
+    config = { serverUrl: '', tempSeq: 0, lastSyncAt: 0, ...saved.config };
+    if (!saved.config && !window.SG_STANDALONE) config.serverUrl = normalizeServer(window.SG_MOBILE_DEFAULT_SERVER || '');
+    // 纯手机单机版：不读取/不使用已保存的电脑地址，数据只留本机；等共享库上线后再单独接云端。
+    if (window.SG_STANDALONE) {
+      config.serverUrl = '';
+      // Old standalone versions could restart the sequence while negative IDs still existed.
+      let lowest = Math.min(0, Number(config.tempSeq) || 0);
+      for (const list of [snapshot.orders, snapshot.poses, snapshot.packages, snapshot.collections]) {
+        for (const item of list || []) {
+          lowest = Math.min(lowest, Number(item.id) || 0);
+          for (const payment of item.payments || []) lowest = Math.min(lowest, Number(payment.id) || 0);
+        }
+      }
+      config.tempSeq = lowest;
+      config.lastSyncAt = 0;
+    }
+    if (!snapshot.categories || !snapshot.categories.length) snapshot.categories = freshSnapshot().categories;
+    if (!snapshot.poseTypes || !snapshot.poseTypes.length) snapshot.poseTypes = freshSnapshot().poseTypes;
+    imageKeySet = new Set(saved.keys.filter(key => String(key).startsWith('makeup/') === (workspace === 'makeup'))
+      .map(key => workspace === 'makeup' ? String(key).slice(7) : key));
   }
 
   async function init(h) {
     hooks = h || {};
+    workspace = hooks.workspace === 'makeup' ? 'makeup' : 'photo';
+    makeupStyles = hooks.makeupStyles || [];
+    makeupColors = hooks.makeupColors || [];
     db = await openDb();
-    var storedSnap = await idbGet('kv', 'snapshot');
-    snapshot = storedSnap || freshSnapshot();
-    var outbox = await idbGet('kv', 'outbox');
-    queue = (outbox && outbox.queue) || [];
-    idMap = (outbox && outbox.idMap) || emptyIdMap();
-    var storedConfig = await idbGet('kv', 'config');
-    if (storedConfig) {
-      config = Object.assign({ serverUrl: '', tempSeq: 0, lastSyncAt: 0 }, storedConfig);
-    } else {
-      var def = '';
-      try { def = normalizeServer(window.SG_MOBILE_DEFAULT_SERVER || ''); } catch (e) { def = ''; }
-      config = { serverUrl: def, tempSeq: 0, lastSyncAt: 0 };
-      await saveConfig();
-    }
-    // 纯手机单机版：不读取/不使用已保存的电脑地址，数据只留本机；等共享库上线后再单独接云端。
-    if (window.SG_STANDALONE) {
-      config.serverUrl = '';
-      config.tempSeq = 0;
-      config.lastSyncAt = 0;
-    }
-    if (!snapshot.categories || !snapshot.categories.length) snapshot.categories = DEFAULT_CATEGORIES.slice();
-    if (!snapshot.poseTypes || !snapshot.poseTypes.length) snapshot.poseTypes = DEFAULT_POSE_TYPES.slice();
-    var keys = await idbKeys('images');
-    imageKeySet = new Set(keys || []);
+    await readWorkspace();
     mode = config.serverUrl ? 'unknown' : 'unpaired';
     emitStatus();
+    if (window.SG_STANDALONE) return;
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(tick, 5000);
     window.addEventListener('online', function () { scheduleSync(150); });
@@ -1271,15 +1342,15 @@
     var p = function (n) { return String(n).padStart(2, '0'); };
     return 'GatoBackup-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.zip';
   }
-  function outboxForBackup() {
+  function outboxForBackup(box) {
     var ops = [];
-    for (var i = 0; i < queue.length; i++) {
-      var c = clone(queue[i]);
+    for (var i = 0; i < (box.queue || []).length; i++) {
+      var c = clone(box.queue[i]);
       delete c.fileBlob;
       delete c.thumbBlob;
       ops.push(c);
     }
-    return { queue: ops, idMap: clone(idMap) };
+    return { queue: ops, idMap: clone(box.idMap || emptyIdMap()) };
   }
   function nativeBridge() {
     var n = window.GatoNative;
@@ -1303,42 +1374,53 @@
     var parts = [];
     var bytes = 0;
     try {
-      var keys = (await idbKeys('images')) || [];
-      keys = keys.slice().sort();
-      var files = [];
-      var entries = [];
-      for (var i = 0; i < keys.length; i++) {
-        var key = String(keys[i]);
-        if (!/^(srv|local)\//.test(key) || key.indexOf('..') >= 0) continue;
-        var rec = await idbGet('images', key);
-        if (!rec || !rec.blob) continue;
-        var buf = new Uint8Array(await rec.blob.arrayBuffer());
-        files.push({ key: key, type: rec.blob.type || 'application/octet-stream', size: buf.length });
-        entries.push({ key: key, data: buf });
+      await writes;
+      // Capture both boards and their image blobs at one IndexedDB revision.
+      const savedData = await new Promise((resolve, reject) => {
+        const tx = db.transaction(['kv', 'images'], 'readonly');
+        const kv = tx.objectStore('kv');
+        const records = {};
+        for (const board of ['photo', 'makeup']) {
+          records[board] = {};
+          for (const key of ['snapshot', 'outbox', 'config']) {
+            const req = kv.get(storeKey(key, board));
+            req.onsuccess = () => { records[board][key] = req.result; };
+          }
+        }
+        const images = tx.objectStore('images');
+        const keys = images.getAllKeys();
+        const values = images.getAll();
+        tx.oncomplete = () => resolve({ records, keys: keys.result, values: values.result });
+        tx.onabort = () => reject(tx.error || new Error('无法读取备份'));
+      });
+      const workspaces = {};
+      const counts = { orders: 0, poses: 0, images: 0, pending: 0 };
+      for (const board of ['photo', 'makeup']) {
+        const record = savedData.records[board];
+        const snap = record.snapshot || freshSnapshot(board);
+        const outbox = outboxForBackup(record.outbox || {});
+        workspaces[board] = { snapshot: snap, outbox, tempSeq: record.config?.tempSeq || 0 };
+        counts.orders += snap.orders.length;
+        counts.poses += snap.poses.length;
+        counts.pending += outbox.queue.length;
       }
-      var data = {
-        format: 'gato-backup',
-        version: 1,
-        app: 'shiguang-studio',
-        appVersion: mobileInfo().version,
-        createdAt: new Date().toISOString(),
-        snapshot: clone(snapshot),
-        outbox: outboxForBackup(),
-        tempSeq: config.tempSeq || 0,
-      };
-      var dataBytes = new TextEncoder().encode(JSON.stringify(data));
-      var manifest = {
-        format: 'gato-backup',
-        version: 1,
-        kind: 'full',
-        app: 'shiguang-studio',
-        appVersion: mobileInfo().version,
-        createdAt: data.createdAt,
-        checkAlg: 'gato-hash-v1',
-        check: checksumBytes(dataBytes),
-        counts: { orders: (snapshot.orders || []).length, poses: (snapshot.poses || []).length, images: files.length, pending: queue.length },
-        files: files,
-      };
+      const files = [];
+      const entries = [];
+      for (let i = 0; i < savedData.keys.length; i++) {
+        const rawKey = String(savedData.keys[i]);
+        const board = rawKey.startsWith('makeup/') ? 'makeup' : 'photo';
+        const key = board === 'makeup' ? rawKey.slice(7) : rawKey;
+        const blob = savedData.values[i]?.blob;
+        if (!blob || !/^(srv|local)\//.test(key) || key.includes('..')) continue;
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        files.push({ board, key, type: blob.type, size: bytes.length, check: checksumBytes(bytes) });
+        entries.push({ key: board + '/' + key, data: bytes });
+      }
+      counts.images = entries.length;
+      const data = { format: 'gato-backup', version: 2, app: 'shiguang-studio', createdAt: nowIso(), workspace, workspaces };
+      const dataBytes = new TextEncoder().encode(JSON.stringify(data));
+      const manifest = { format: data.format, version: 2, kind: 'full', app: data.app, appVersion: mobileInfo().version, createdAt: data.createdAt,
+        checkAlg: 'gato-hash-v1', check: checksumBytes(dataBytes), counts, files };
       var manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
       var backupName = makeBackupName();
       if (native) {
@@ -1402,6 +1484,7 @@
   }
 
   async function prepareBackupImport(file) {
+    if (backingUp) throw new Error('正在处理备份，请稍候');
     if (!file) throw new Error('没有选择备份文件');
     if (!window.fflate || !window.fflate.unzipSync) throw new Error('备份组件没有加载出来，请重新打开 App');
     if (file.size > 1024 * 1024 * 1024) throw new Error('备份文件太大（超过 1GB）');
@@ -1420,57 +1503,46 @@
         manifest = JSON.parse(new TextDecoder().decode(mBytes));
         data = JSON.parse(new TextDecoder().decode(dBytes));
       } catch (e) { throw new Error('备份文件内容损坏'); }
-      if (!manifest || manifest.format !== 'gato-backup' || !data || data.format !== 'gato-backup' || data.version !== 1) {
+      if (!manifest || manifest.format !== 'gato-backup' || !data || data.format !== 'gato-backup' || ![1, 2].includes(data.version) || manifest.version !== data.version) {
         throw new Error('备份格式不正确，或版本过新');
       }
       if (manifest.check && checksumBytes(dBytes) !== manifest.check) throw new Error('备份校验失败，文件可能已损坏');
-      var snap = data.snapshot;
-      if (!snap || !Array.isArray(snap.orders) || !Array.isArray(snap.poses) || !Array.isArray(snap.packages) || !Array.isArray(snap.collections)) {
-        throw new Error('备份里的业务数据不完整');
+      const legacy = data.version === 1;
+      const boards = legacy ? ['photo'] : ['photo', 'makeup'];
+      const restores = {};
+      const counts = { orders: 0, poses: 0, images: 0, pending: 0 };
+      for (const board of boards) {
+        const item = legacy ? data : data.workspaces?.[board];
+        const snap = item?.snapshot;
+        if (!snap || !['orders', 'poses', 'packages', 'collections'].every(k => Array.isArray(snap[k]))) throw new Error('备份里的业务数据不完整');
+        restores[board] = { snapshot: snap, images: new Map(), tempSeq: Number(item.tempSeq) || 0,
+          outbox: { queue: item.outbox?.queue || [], idMap: item.outbox?.idMap || emptyIdMap() } };
+        counts.orders += snap.orders.length;
+        counts.poses += snap.poses.length;
       }
-      var images = {};
-      var files = Array.isArray(manifest.files) ? manifest.files : [];
-      for (var i = 0; i < files.length; i++) {
-        var f = files[i];
-        if (!f || typeof f.key !== 'string' || !/^(srv|local)\//.test(f.key) || f.key.indexOf('..') >= 0) continue;
-        var u8 = zip['images/' + f.key];
-        if (!u8) throw new Error('备份缺少图片：' + f.key);
-        images[f.key] = { blob: new Blob([u8], { type: f.type || 'application/octet-stream' }) };
+      for (const file of manifest.files || []) {
+        const board = legacy ? 'photo' : file.board;
+        if (!boards.includes(board) || typeof file.key !== 'string' || !/^(srv|local)\//.test(file.key) || file.key.includes('..')) throw new Error('备份图片目录无效');
+        const bytes = zip['images/' + (legacy ? '' : board + '/') + file.key];
+        if (!bytes || bytes.length !== file.size || (file.check && checksumBytes(bytes) !== file.check)) throw new Error('备份图片缺失或损坏');
+        restores[board].images.set(file.key, { blob: new Blob([bytes], { type: file.type || 'application/octet-stream' }) });
+        counts.images++;
       }
-      var outbox = data.outbox && typeof data.outbox === 'object' ? data.outbox : {};
-      var ops = Array.isArray(outbox.queue) ? outbox.queue : [];
-      var idm = outbox.idMap && typeof outbox.idMap === 'object' ? outbox.idMap : emptyIdMap();
-      var cleanOps = [];
-      for (var j = 0; j < ops.length; j++) {
-        var op = ops[j];
-        if (!op || typeof op !== 'object' || typeof op.op !== 'string') continue;
-        var copy = clone(op);
-        delete copy.fileBlob;
-        delete copy.thumbBlob;
-        if (copy.op === 'uploadPose') {
-          var orig = images['local/' + copy.tempId + '/orig'];
-          if (!orig) throw new Error('备份缺少未同步动作的原图，无法恢复');
-          copy.fileBlob = orig.blob;
-          var thumb = images['local/' + copy.tempId + '/thumb'];
-          if (thumb) copy.thumbBlob = thumb.blob;
+      for (const board of boards) {
+        const item = restores[board];
+        for (const op of item.outbox.queue) {
+          delete op.fileBlob;
+          delete op.thumbBlob;
+          if (op.op === 'uploadPose') {
+            op.fileBlob = item.images.get('local/' + op.tempId + '/orig')?.blob;
+            op.thumbBlob = item.images.get('local/' + op.tempId + '/thumb')?.blob;
+            if (!op.fileBlob) throw new Error('备份缺少本机图片原图');
+          }
         }
-        cleanOps.push(copy);
+        counts.pending += item.outbox.queue.length;
       }
-      var settings = snap.settings && typeof snap.settings === 'object' ? snap.settings : {};
-      pendingImport = {
-        snapshot: snap,
-        outbox: { queue: cleanOps, idMap: idm },
-        images: images,
-        tempSeq: typeof data.tempSeq === 'number' ? data.tempSeq : 0,
-      };
-      return {
-        createdAt: data.createdAt || manifest.createdAt || '',
-        orders: snap.orders.length,
-        poses: snap.poses.length,
-        images: Object.keys(images).length,
-        pending: cleanOps.length,
-        studioName: String(settings.studio_name || ''),
-      };
+      pendingImport = { restores, selected: !legacy && ['photo', 'makeup'].includes(data.workspace) ? data.workspace : workspace };
+      return { ...counts, legacy, createdAt: data.createdAt || manifest.createdAt || '', studioName: restores.photo.snapshot.settings?.studio_name || '' };
     } catch (e) {
       backingUp = false;
       pendingImport = null;
@@ -1482,25 +1554,34 @@
     if (!pendingImport) throw new Error('没有待恢复的备份');
     backingUp = true;
     try {
-      var item = pendingImport;
-      config.tempSeq = Math.min(Number(config.tempSeq) || 0, Number(item.tempSeq) || 0);
-      config.lastSyncAt = 0;
-      lastError = '';
-      await new Promise(function (resolve, reject) {
-        var tx = db.transaction(['kv', 'images'], 'readwrite');
-        var kv = tx.objectStore('kv');
-        var imgs = tx.objectStore('images');
-        imgs.clear();
-        Object.keys(item.images).forEach(function (key) {
-          imgs.put({ blob: item.images[key].blob }, key);
-        });
-        kv.put(item.snapshot, 'snapshot');
-        kv.put({ queue: item.outbox.queue, idMap: item.outbox.idMap }, 'outbox');
-        kv.put(config, 'config');
-        tx.oncomplete = function () { resolve(); };
-        tx.onerror = function () { reject(tx.error || new Error('写入本地数据库失败')); };
-        tx.onabort = function () { reject(tx.error || new Error('写入本地数据库失败')); };
+      const { restores, selected } = pendingImport;
+      await writes;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(['kv', 'images'], 'readwrite');
+        const kv = tx.objectStore('kv');
+        const images = tx.objectStore('images');
+        const keys = images.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            const board = String(key).startsWith('makeup/') ? 'makeup' : 'photo';
+            if (restores[board]) images.delete(key);
+          }
+          for (const [board, item] of Object.entries(restores)) {
+            for (const [key, image] of item.images) images.put(image, storeKey(key, board));
+            const revKey = storeKey('revision', board);
+            const previous = kv.get(revKey);
+            previous.onsuccess = () => kv.put((previous.result || 0) + 1, revKey);
+            kv.put(item.snapshot, storeKey('snapshot', board));
+            kv.put(item.outbox, storeKey('outbox', board));
+            const cfgKey = storeKey('config', board);
+            const cfg = kv.get(cfgKey);
+            cfg.onsuccess = () => kv.put({ ...cfg.result, tempSeq: item.tempSeq, lastSyncAt: 0 }, cfgKey);
+          }
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error || new Error('恢复失败，原数据已保留'));
       });
+      try { localStorage.setItem('gato-workspace', selected); } catch {}
       pendingImport = null;
       try { sessionStorage.setItem('gato-backup-restored', '1'); } catch (e) { /* ignore */ }
       setTimeout(function () { window.location.reload(); }, 120);
@@ -1521,6 +1602,10 @@
     enabled: true,
     api: api,
     init: init,
+    whenIdle: async function () {
+      if (backingUp) throw new Error('请等待备份操作结束');
+      await writes;
+    },
     kick: kick,
     syncNow: syncNow,
     getStatus: getStatus,

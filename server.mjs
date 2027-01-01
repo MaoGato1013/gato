@@ -9,6 +9,8 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { MAKEUP_STYLES, MAKEUP_COLORS } from './public/workspaces.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { writeZip } from './lib/zip.mjs';
 import { generatePoseTags, testAIConnection, normalizeCue, parseOrderText, AIError, CATEGORIES, POSE_TYPES } from './lib/ai.mjs';
@@ -18,14 +20,33 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_DIR = path.join(__dirname, 'seed');
 const APP_ID = 'shiguang-studio';
-const VERSION = '2.8.1';
+const VERSION = '2.9.0';
 const STATUSES = ['pending', 'confirmed', 'shot', 'editing', 'delivered', 'cancelled'];
 const PAY_TYPES = ['deposit', 'balance', 'other'];
 
-let db = null;
-let dataDir = '';
-let uploadsDir = '';
-let activePort = Number(process.env.PORT) || 3777;
+const storeContext = new AsyncLocalStorage();
+const serverStores = new WeakMap();
+function store() {
+  return storeContext.getStore();
+}
+function categories() {
+  return store().id === 'makeup' ? MAKEUP_STYLES : CATEGORIES;
+}
+function imageTypes() {
+  return store().id === 'makeup' ? MAKEUP_COLORS : POSE_TYPES;
+}
+function openStore(entry) {
+  if (!entry.db) {
+    try { storeContext.run(entry, () => initDb(entry)); }
+    catch (error) { entry.db?.close(); entry.db = null; throw error; }
+  }
+  return entry;
+}
+function otherBusySlots() {
+  const other = store().boards[store().id === 'photo' ? 'makeup' : 'photo'];
+  if (!other.db && !fs.existsSync(path.join(other.dir, 'studio.db'))) return [];
+  return openStore(other).db.prepare("SELECT date, start_time AS startTime, end_time AS endTime FROM orders WHERE status != 'cancelled'").all();
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -164,14 +185,12 @@ function detectImage(buf) {
 /* 数据库                                                              */
 /* ------------------------------------------------------------------ */
 
-function initDb(dir) {
-  dataDir = dir;
-  uploadsDir = path.join(dataDir, 'uploads');
-  fs.mkdirSync(uploadsDir, { recursive: true });
-  db = new DatabaseSync(path.join(dataDir, 'studio.db'));
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec(`
+function initDb(entry) {
+  fs.mkdirSync(entry.uploads, { recursive: true });
+  entry.db = new DatabaseSync(path.join(entry.dir, 'studio.db'));
+  store().db.exec('PRAGMA journal_mode = WAL;');
+  store().db.exec('PRAGMA foreign_keys = ON;');
+  store().db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -256,37 +275,37 @@ function initDb(dir) {
     CREATE INDEX IF NOT EXISTS idx_order_poses_pose ON order_poses(pose_id);
   `);
   // 轻量迁移：为旧数据库补上动作口令字段（体态 / 手部道具 / 视线 / 机位建议）
-  const poseCols = db.prepare('PRAGMA table_info(poses)').all().map((c) => c.name);
-  if (!poseCols.includes('cue')) db.exec("ALTER TABLE poses ADD COLUMN cue TEXT NOT NULL DEFAULT ''");
+  const poseCols = store().db.prepare('PRAGMA table_info(poses)').all().map((c) => c.name);
+  if (!poseCols.includes('cue')) store().db.exec("ALTER TABLE poses ADD COLUMN cue TEXT NOT NULL DEFAULT ''");
   // 轻量迁移：排单增加角色 / CN、活动 / 漫展字段
-  const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
-  if (!orderCols.includes('roles')) db.exec("ALTER TABLE orders ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
-  if (!orderCols.includes('activity')) db.exec("ALTER TABLE orders ADD COLUMN activity TEXT NOT NULL DEFAULT ''");
-  if (!orderCols.includes('time_fuzzy')) db.exec("ALTER TABLE orders ADD COLUMN time_fuzzy TEXT NOT NULL DEFAULT ''");
-  if (!orderCols.includes('order_type')) db.exec("ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'portrait'");
+  const orderCols = store().db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+  if (!orderCols.includes('roles')) store().db.exec("ALTER TABLE orders ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
+  if (!orderCols.includes('activity')) store().db.exec("ALTER TABLE orders ADD COLUMN activity TEXT NOT NULL DEFAULT ''");
+  if (!orderCols.includes('time_fuzzy')) store().db.exec("ALTER TABLE orders ADD COLUMN time_fuzzy TEXT NOT NULL DEFAULT ''");
+  if (!orderCols.includes('order_type')) store().db.exec("ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'portrait'");
   // 轻量迁移：动作表复用为「动作库 + 个人作品」，增加 kind（pose/work）与 EXIF
-  const poseCols2 = db.prepare('PRAGMA table_info(poses)').all().map((c) => c.name);
-  if (!poseCols2.includes('kind')) db.exec("ALTER TABLE poses ADD COLUMN kind TEXT NOT NULL DEFAULT 'pose'");
-  if (!poseCols2.includes('exif')) db.exec("ALTER TABLE poses ADD COLUMN exif TEXT NOT NULL DEFAULT '{}'");
-  if (!poseCols2.includes('roles')) db.exec("ALTER TABLE poses ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
-  if (!poseCols2.includes('deleted')) db.exec("ALTER TABLE poses ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0");
+  const poseCols2 = store().db.prepare('PRAGMA table_info(poses)').all().map((c) => c.name);
+  if (!poseCols2.includes('kind')) store().db.exec("ALTER TABLE poses ADD COLUMN kind TEXT NOT NULL DEFAULT 'pose'");
+  if (!poseCols2.includes('exif')) store().db.exec("ALTER TABLE poses ADD COLUMN exif TEXT NOT NULL DEFAULT '{}'");
+  if (!poseCols2.includes('roles')) store().db.exec("ALTER TABLE poses ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
+  if (!poseCols2.includes('deleted')) store().db.exec("ALTER TABLE poses ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0");
   seedDatabase();
 }
 
 function getSetting(key, fallback = '') {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  const row = store().db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : fallback;
 }
 
 function setSetting(key, value) {
-  db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+  store().db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
 }
 
 function seedDatabase() {
   const seedPkg = getSetting('seed_packages');
   if (!seedPkg) {
-    const count = db.prepare('SELECT COUNT(*) AS c FROM packages').get().c;
-    if (count === 0) {
+    const count = store().db.prepare('SELECT COUNT(*) AS c FROM packages').get().c;
+    if (count === 0 && store().id === 'photo') {
       const defaults = [
         ['个人写真 · 轻写真', 69900, 90, '1 套服装 · 15 张精修 · 全部底片', 1],
         ['古风 / 汉服写真', 89900, 120, '妆造 + 2 套服装 · 20 张精修', 2],
@@ -294,7 +313,7 @@ function seedDatabase() {
         ['情侣写真', 129900, 120, '2 套服装 · 20 张精修', 4],
         ['商业拍摄', 150000, 180, '品牌 / 产品 / 空间 · 按需交付', 5],
       ];
-      const stmt = db.prepare('INSERT INTO packages(name, price_cents, duration_min, description, active, sort_order, created_at) VALUES(?,?,?,?,?,?,?)');
+      const stmt = store().db.prepare('INSERT INTO packages(name, price_cents, duration_min, description, active, sort_order, created_at) VALUES(?,?,?,?,?,?,?)');
       const ts = nowIso();
       for (const p of defaults) stmt.run(p[0], p[1], p[2], p[3], 1, p[4], ts);
     }
@@ -334,7 +353,7 @@ function getAiConfig() {
 }
 
 function getPackages() {
-  return db.prepare('SELECT * FROM packages ORDER BY active DESC, sort_order ASC, id ASC').all().map((r) => ({
+  return store().db.prepare('SELECT * FROM packages ORDER BY active DESC, sort_order ASC, id ASC').all().map((r) => ({
     id: r.id,
     name: r.name,
     priceCents: r.price_cents,
@@ -347,8 +366,8 @@ function getPackages() {
 }
 
 function getPoses() {
-  const rows = db.prepare('SELECT * FROM poses ORDER BY id DESC').all();
-  const links = db.prepare('SELECT collection_id, pose_id FROM collection_poses').all();
+  const rows = store().db.prepare('SELECT * FROM poses ORDER BY id DESC').all();
+  const links = store().db.prepare('SELECT collection_id, pose_id FROM collection_poses').all();
   const byPose = new Map();
   for (const l of links) {
     if (!byPose.has(l.pose_id)) byPose.set(l.pose_id, []);
@@ -368,8 +387,8 @@ function getPoses() {
     deleted: !!r.deleted,
     filename: r.filename,
     thumbFilename: r.thumb_filename,
-    url: `/uploads/${r.filename}`,
-    thumbUrl: `/uploads/${r.thumb_filename || r.filename}`,
+    url: `${store().id === 'makeup' ? '/makeup' : ''}/uploads/${r.filename}`,
+    thumbUrl: `${store().id === 'makeup' ? '/makeup' : ''}/uploads/${r.thumb_filename || r.filename}`,
     favorite: !!r.favorite,
     sample: !!r.sample,
     collectionIds: byPose.get(r.id) || [],
@@ -383,8 +402,8 @@ function getPose(id) {
 }
 
 function getCollections() {
-  const rows = db.prepare('SELECT * FROM collections ORDER BY id ASC').all();
-  const links = db.prepare('SELECT collection_id, pose_id FROM collection_poses ORDER BY added_at ASC').all();
+  const rows = store().db.prepare('SELECT * FROM collections ORDER BY id ASC').all();
+  const links = store().db.prepare('SELECT collection_id, pose_id FROM collection_poses ORDER BY added_at ASC').all();
   const byCol = new Map();
   for (const l of links) {
     if (!byCol.has(l.collection_id)) byCol.set(l.collection_id, []);
@@ -400,9 +419,9 @@ function getCollections() {
 }
 
 function getOrder(id) {
-  const r = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  const r = store().db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   if (!r) return null;
-  const payments = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY paid_at ASC, id ASC').all(id).map((p) => ({
+  const payments = store().db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY paid_at ASC, id ASC').all(id).map((p) => ({
     id: p.id,
     type: p.type,
     amountCents: p.amount_cents,
@@ -411,7 +430,7 @@ function getOrder(id) {
     createdAt: p.created_at,
   }));
   const paidCents = payments.reduce((sum, p) => sum + p.amountCents, 0);
-  const poseIds = db.prepare('SELECT pose_id FROM order_poses WHERE order_id = ? ORDER BY added_at ASC').all(id).map((x) => x.pose_id);
+  const poseIds = store().db.prepare('SELECT pose_id FROM order_poses WHERE order_id = ? ORDER BY added_at ASC').all(id).map((x) => x.pose_id);
   return {
     id: r.id,
     clientName: r.client_name,
@@ -440,11 +459,12 @@ function getOrder(id) {
 }
 
 function getOrders() {
-  const rows = db.prepare('SELECT id FROM orders ORDER BY date ASC, start_time ASC, id ASC').all();
+  const rows = store().db.prepare('SELECT id FROM orders ORDER BY date ASC, start_time ASC, id ASC').all();
   return rows.map((r) => getOrder(r.id));
 }
 
 function getInfo() {
+  const activePort = store().port;
   const net = os.networkInterfaces();
   const ips = [];
   for (const list of Object.values(net)) {
@@ -470,7 +490,7 @@ function getInfo() {
     port: activePort,
     localUrl: `http://127.0.0.1:${activePort}`,
     lanUrls,
-    dataDir,
+    dataDir: store().dir,
     platform: process.platform,
   };
 }
@@ -483,8 +503,10 @@ function getBootstrap() {
     orders: getOrders(),
     poses: getPoses(),
     collections: getCollections(),
-    categories: CATEGORIES,
-    poseTypes: POSE_TYPES,
+    workspace: store().id,
+    otherBusySlots: otherBusySlots(),
+    categories: categories(),
+    poseTypes: imageTypes(),
   };
 }
 
@@ -558,7 +580,7 @@ function validateOrderPayload(body, existing = null) {
   let packageName = cleanStr(pick('packageName', existing?.packageName || ''), 80);
   if (packageId !== null) {
     if (!Number.isInteger(packageId)) throw new HttpError(400, '套餐不正确');
-    const pkg = db.prepare('SELECT * FROM packages WHERE id = ?').get(packageId);
+    const pkg = store().db.prepare('SELECT * FROM packages WHERE id = ?').get(packageId);
     if (!pkg) {
       packageId = null;
     } else if (!packageName) {
@@ -572,7 +594,7 @@ function validateOrderPayload(body, existing = null) {
   } else if (existing) {
     totalCents = existing.totalCents;
   } else if (packageId !== null) {
-    totalCents = db.prepare('SELECT price_cents FROM packages WHERE id = ?').get(packageId)?.price_cents || 0;
+    totalCents = store().db.prepare('SELECT price_cents FROM packages WHERE id = ?').get(packageId)?.price_cents || 0;
   } else {
     totalCents = 0;
   }
@@ -646,7 +668,7 @@ function normalizeOrderDraft(raw, fallbackDate) {
 function createOrder(body) {
   const d = validateOrderPayload(body);
   const ts = nowIso();
-  const info = db.prepare(`INSERT INTO orders(client_name, phone, wechat, date, start_time, end_time, time_fuzzy, order_type, location, package_id, package_name, status, total_cents, notes, roles, activity, created_at, updated_at)
+  const info = store().db.prepare(`INSERT INTO orders(client_name, phone, wechat, date, start_time, end_time, time_fuzzy, order_type, location, package_id, package_name, status, total_cents, notes, roles, activity, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, ts, ts,
   );
@@ -655,7 +677,7 @@ function createOrder(body) {
   if (Number.isFinite(deposit) && deposit > 0) {
     const depositCents = parseMoneyCents(deposit, '定金');
     const paidAt = isValidDate(body.depositDate) ? body.depositDate : localDate();
-    db.prepare('INSERT INTO payments(order_id, type, amount_cents, paid_at, note, created_at) VALUES(?,?,?,?,?,?)').run(id, 'deposit', depositCents, paidAt, '下单时记录的定金', ts);
+    store().db.prepare('INSERT INTO payments(order_id, type, amount_cents, paid_at, note, created_at) VALUES(?,?,?,?,?,?)').run(id, 'deposit', depositCents, paidAt, '下单时记录的定金', ts);
   }
   return getOrder(id);
 }
@@ -664,7 +686,7 @@ function updateOrder(id, body) {
   const existing = getOrder(id);
   if (!existing) throw new HttpError(404, '排单不存在');
   const d = validateOrderPayload(body, existing);
-  db.prepare(`UPDATE orders SET client_name=?, phone=?, wechat=?, date=?, start_time=?, end_time=?, time_fuzzy=?, order_type=?, location=?, package_id=?, package_name=?, status=?, total_cents=?, notes=?, roles=?, activity=?, updated_at=? WHERE id=?`).run(
+  store().db.prepare(`UPDATE orders SET client_name=?, phone=?, wechat=?, date=?, start_time=?, end_time=?, time_fuzzy=?, order_type=?, location=?, package_id=?, package_name=?, status=?, total_cents=?, notes=?, roles=?, activity=?, updated_at=? WHERE id=?`).run(
     d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, nowIso(), id,
   );
   return getOrder(id);
@@ -678,7 +700,7 @@ function addPayment(orderId, body) {
   const amountCents = parseMoneyCents(body.amountCents, '收款金额');
   if (amountCents <= 0) throw new HttpError(400, '收款金额需要大于 0');
   const paidAt = isValidDate(body.paidAt) ? body.paidAt : localDate();
-  db.prepare('INSERT INTO payments(order_id, type, amount_cents, paid_at, note, created_at) VALUES(?,?,?,?,?,?)').run(orderId, type, amountCents, paidAt, cleanStr(body.note, 200), nowIso());
+  store().db.prepare('INSERT INTO payments(order_id, type, amount_cents, paid_at, note, created_at) VALUES(?,?,?,?,?,?)').run(orderId, type, amountCents, paidAt, cleanStr(body.note, 200), nowIso());
   return getOrder(orderId);
 }
 
@@ -688,9 +710,9 @@ function updateOrderPoses(orderId, body) {
   const raw = Array.isArray(body.poseIds) ? body.poseIds : [];
   const ids = [...new Set(raw.map(Number).filter((n) => Number.isInteger(n)))];
   const ts = nowIso();
-  db.prepare('DELETE FROM order_poses WHERE order_id = ?').run(orderId);
-  const exists = db.prepare('SELECT id FROM poses WHERE id = ?');
-  const ins = db.prepare('INSERT OR IGNORE INTO order_poses(order_id, pose_id, added_at) VALUES(?,?,?)');
+  store().db.prepare('DELETE FROM order_poses WHERE order_id = ?').run(orderId);
+  const exists = store().db.prepare('SELECT id FROM poses WHERE id = ?');
+  const ins = store().db.prepare('INSERT OR IGNORE INTO order_poses(order_id, pose_id, added_at) VALUES(?,?,?)');
   for (const pid of ids) {
     if (exists.get(pid)) ins.run(orderId, pid, ts);
   }
@@ -720,8 +742,8 @@ function updatePoseFromBody(id, body, existing) {
   const poseType = cleanStr(body.poseType !== undefined ? body.poseType : existing.poseType, 20);
   return {
     title,
-    category: CATEGORIES.includes(category) ? category : '其它',
-    poseType: POSE_TYPES.includes(poseType) ? poseType : '其他',
+    category: categories().includes(category) ? category : '其它',
+    poseType: imageTypes().includes(poseType) ? poseType : '其他',
     tags: cleanTags(body.tags !== undefined ? body.tags : existing.tags, 12),
     note: cleanStr(body.note !== undefined ? body.note : existing.note, 1000),
     cue: normalizeCue(body.cue !== undefined ? body.cue : existing.cue),
@@ -735,9 +757,9 @@ function setPoseCollections(poseId, body) {
   const raw = Array.isArray(body.collectionIds) ? body.collectionIds : [];
   const ids = [...new Set(raw.map(Number).filter((n) => Number.isInteger(n)))];
   const ts = nowIso();
-  db.prepare('DELETE FROM collection_poses WHERE pose_id = ?').run(poseId);
-  const c = db.prepare('SELECT id FROM collections WHERE id = ?');
-  const ins = db.prepare('INSERT OR IGNORE INTO collection_poses(collection_id, pose_id, added_at) VALUES(?,?,?)');
+  store().db.prepare('DELETE FROM collection_poses WHERE pose_id = ?').run(poseId);
+  const c = store().db.prepare('SELECT id FROM collections WHERE id = ?');
+  const ins = store().db.prepare('INSERT OR IGNORE INTO collection_poses(collection_id, pose_id, added_at) VALUES(?,?,?)');
   for (const cid of ids) {
     if (c.get(cid)) ins.run(cid, poseId, ts);
   }
@@ -748,9 +770,9 @@ async function aiTagPose(poseId) {
   if (!pose) throw new HttpError(404, '动作不存在');
   const cfg = getAiConfig();
   if (!cfg.baseUrl || !cfg.model) throw new HttpError(400, '还没配置 AI 接口，请先到「设置」里填写接口地址和模型');
-  const useThumb = pose.thumbFilename && fs.existsSync(path.join(uploadsDir, pose.thumbFilename));
+  const useThumb = pose.thumbFilename && fs.existsSync(path.join(store().uploads, pose.thumbFilename));
   const file = useThumb ? pose.thumbFilename : pose.filename;
-  const filePath = path.join(uploadsDir, file);
+  const filePath = path.join(store().uploads, file);
   if (!fs.existsSync(filePath)) throw new HttpError(404, '动作图片文件不存在');
   const buf = fs.readFileSync(filePath);
   const ext = path.extname(file).toLowerCase();
@@ -773,7 +795,7 @@ async function aiTagPose(poseId) {
     gaze: currentCue.gaze || aiCue.gaze,
     camera: currentCue.camera || aiCue.camera,
   };
-  db.prepare('UPDATE poses SET title=?, category=?, pose_type=?, tags=?, cue=?, roles=?, updated_at=? WHERE id=?').run(
+  store().db.prepare('UPDATE poses SET title=?, category=?, pose_type=?, tags=?, cue=?, roles=?, updated_at=? WHERE id=?').run(
     cleanStr(result.title, 80) || pose.title, result.category, result.poseType, JSON.stringify(mergedTags), JSON.stringify(mergedCue), JSON.stringify(mergedRoles), nowIso(), poseId,
   );
   return { pose: getPose(poseId), ai: { ...result, cue: mergedCue, roles: mergedRoles } };
@@ -858,34 +880,33 @@ function buildBackupZip() {
   const stamp = new Date();
   const p2 = (n) => String(n).padStart(2, '0');
   const namePart = `${stamp.getFullYear()}${p2(stamp.getMonth() + 1)}${p2(stamp.getDate())}-${p2(stamp.getHours())}${p2(stamp.getMinutes())}`;
-  const tmpDb = path.join(dataDir, `.backup-snapshot-${Date.now()}.db`);
-  const tmpZip = path.join(dataDir, `.backup-${Date.now()}.zip`);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gato-backup-'));
+  const tmpZip = path.join(tempDir, 'backup.zip');
+  const snapshots = [];
+  const cleanup = () => {
+    for (const file of [tmpZip, ...snapshots]) fs.rmSync(file, { force: true });
+    fs.rmdirSync(tempDir);
+  };
   try {
-    const escaped = tmpDb.replace(/'/g, "''");
-    db.exec(`VACUUM INTO '${escaped}'`);
-    const entries = [];
-    entries.push({
-      name: '恢复说明.txt',
-      data: Buffer.from(
-        `Gato · 摄影工作台 备份\n备份时间：${stamp.toLocaleString('zh-CN')}\n\n恢复方法：\n1. 关闭Gato（关掉正在运行的启动窗口）。\n2. 解压本压缩包，得到 studio.db 和 uploads 文件夹。\n3. 打开软件所在文件夹里的 data 文件夹，把里面的旧文件（包括 studio.db、studio.db-wal、studio.db-shm 和 uploads）全部移走或删除。\n4. 把解压出的 studio.db 和 uploads 复制进 data 文件夹。\n5. 重新启动Gato即可。\n\n注意：studio.db 是全部排单、收款、动作标签数据；uploads 是动作原图与缩略图，两者需要一起恢复。\n`,
-        'utf8',
-      ),
-      compress: true,
-    });
-    entries.push({ name: 'manifest.json', data: Buffer.from(JSON.stringify({ app: APP_ID, version: VERSION, createdAt: stamp.toISOString() }, null, 2), 'utf8'), compress: true });
-    entries.push({ name: 'studio.db', path: tmpDb, compress: false });
-    if (fs.existsSync(uploadsDir)) {
-      for (const f of fs.readdirSync(uploadsDir)) {
-        if (f.startsWith('.')) continue;
-        const full = path.join(uploadsDir, f);
-        if (fs.statSync(full).isFile()) entries.push({ name: `uploads/${f}`, path: full, compress: false });
+    const entries = [
+      { name: '恢复说明.txt', data: Buffer.from('关闭 Gato，备份当前数据，再把 studio.db、uploads 和 makeup 目录按原路径恢复到数据目录。旧版备份的 studio.db 和 uploads 属于摄影板块。'), compress: true },
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify({ app: APP_ID, version: VERSION, createdAt: stamp.toISOString(), workspaces: ['photo', 'makeup'] })), compress: true },
+    ];
+    for (const entry of Object.values(store().boards)) {
+      if (!entry.db && !fs.existsSync(path.join(entry.dir, 'studio.db'))) continue;
+      const copy = path.join(tempDir, entry.id + '.db');
+      snapshots.push(copy);
+      openStore(entry).db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+      const prefix = entry.id === 'photo' ? '' : 'makeup/';
+      entries.push({ name: prefix + 'studio.db', path: copy, compress: false });
+      for (const f of fs.readdirSync(entry.uploads, { withFileTypes: true })) {
+        if (f.isFile() && !f.name.startsWith('.')) entries.push({ name: prefix + 'uploads/' + f.name, path: path.join(entry.uploads, f.name), compress: false });
       }
     }
     writeZip(tmpZip, entries);
-    return { tmpZip, tmpDb, downloadName: `gato-backup-${namePart}.zip` };
+    return { tmpZip, cleanup, downloadName: `gato-backup-${namePart}.zip` };
   } catch (err) {
-    try { fs.rmSync(tmpZip, { force: true }); } catch { /* ignore */ }
-    try { fs.rmSync(tmpDb, { force: true }); } catch { /* ignore */ }
+    cleanup();
     throw err;
   }
 }
@@ -900,6 +921,8 @@ async function handleApi(req, res, url) {
   const seg = pathname.split('/').filter(Boolean); // ['api', ...]
 
   if (method === 'GET' && pathname === '/api/info') return sendJson(res, 200, getInfo());
+  if (method === 'GET' && pathname === '/api/other-busy') return sendJson(res, 200, otherBusySlots());
+  openStore(store());
   if (method === 'GET' && pathname === '/api/bootstrap') return sendJson(res, 200, getBootstrap());
 
   /* ---- 设置 ---- */
@@ -909,7 +932,7 @@ async function handleApi(req, res, url) {
     if (body.ai_enabled !== undefined) setSetting('ai_enabled', body.ai_enabled ? '1' : '0');
     if (body.ai_base_url !== undefined) setSetting('ai_base_url', cleanStr(body.ai_base_url, 300));
     if (body.ai_model !== undefined) setSetting('ai_model', cleanStr(body.ai_model, 120));
-    if (body.clear_ai_key) db.prepare('DELETE FROM settings WHERE key = ?').run('ai_api_key');
+    if (body.clear_ai_key) store().db.prepare('DELETE FROM settings WHERE key = ?').run('ai_api_key');
     else if (typeof body.ai_api_key === 'string' && body.ai_api_key.trim()) setSetting('ai_api_key', cleanStr(body.ai_api_key, 300));
     return sendJson(res, 200, { settings: getPublicSettings() });
   }
@@ -965,29 +988,29 @@ async function handleApi(req, res, url) {
     const d = validatePackagePayload(body);
     const ts = nowIso();
     if (!d.sortOrder) {
-      const max = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM packages').get().m || 0;
+      const max = store().db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM packages').get().m || 0;
       d.sortOrder = max + 1;
     }
-    const info = db.prepare('INSERT INTO packages(name, price_cents, duration_min, description, active, sort_order, created_at) VALUES(?,?,?,?,?,?,?)').run(
+    const info = store().db.prepare('INSERT INTO packages(name, price_cents, duration_min, description, active, sort_order, created_at) VALUES(?,?,?,?,?,?,?)').run(
       d.name, d.priceCents, d.durationMin, d.description, d.active, d.sortOrder, ts,
     );
     return sendJson(res, 201, { package: getPackages().find((p) => p.id === Number(info.lastInsertRowid)) });
   }
   if (seg[0] === 'api' && seg[1] === 'packages' && seg.length === 3) {
     const id = Number(seg[2]);
-    const existing = db.prepare('SELECT * FROM packages WHERE id = ?').get(id);
+    const existing = store().db.prepare('SELECT * FROM packages WHERE id = ?').get(id);
     if (!existing) throw new HttpError(404, '套餐不存在');
     if (method === 'PUT') {
       const body = await readJson(req);
       const cur = { ...existing, priceCents: existing.price_cents, durationMin: existing.duration_min, active: !!existing.active, sortOrder: existing.sort_order };
       const d = validatePackagePayload(body, cur);
-      db.prepare('UPDATE packages SET name=?, price_cents=?, duration_min=?, description=?, active=?, sort_order=? WHERE id=?').run(
+      store().db.prepare('UPDATE packages SET name=?, price_cents=?, duration_min=?, description=?, active=?, sort_order=? WHERE id=?').run(
         d.name, d.priceCents, d.durationMin, d.description, d.active, d.sortOrder, id,
       );
       return sendJson(res, 200, { package: getPackages().find((p) => p.id === id) });
     }
     if (method === 'DELETE') {
-      db.prepare('DELETE FROM packages WHERE id = ?').run(id);
+      store().db.prepare('DELETE FROM packages WHERE id = ?').run(id);
       return sendJson(res, 200, { ok: true });
     }
   }
@@ -1006,7 +1029,7 @@ async function handleApi(req, res, url) {
     if (method === 'DELETE') {
       const existing = getOrder(id);
       if (!existing) throw new HttpError(404, '排单不存在');
-      db.prepare('DELETE FROM orders WHERE id = ?').run(id);
+      store().db.prepare('DELETE FROM orders WHERE id = ?').run(id);
       return sendJson(res, 200, { ok: true });
     }
     if (method === 'GET') {
@@ -1021,7 +1044,7 @@ async function handleApi(req, res, url) {
     if (!existing) throw new HttpError(404, '排单不存在');
     const body = await readJson(req);
     if (!STATUSES.includes(body.status)) throw new HttpError(400, '订单状态不正确');
-    db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(body.status, nowIso(), id);
+    store().db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(body.status, nowIso(), id);
     return sendJson(res, 200, { order: getOrder(id) });
   }
   if (seg[0] === 'api' && seg[1] === 'orders' && seg[3] === 'payments') {
@@ -1032,9 +1055,9 @@ async function handleApi(req, res, url) {
     }
     if (seg.length === 5 && method === 'DELETE') {
       const pid = Number(seg[4]);
-      const pay = db.prepare('SELECT * FROM payments WHERE id = ? AND order_id = ?').get(pid, id);
+      const pay = store().db.prepare('SELECT * FROM payments WHERE id = ? AND order_id = ?').get(pid, id);
       if (!pay) throw new HttpError(404, '收款记录不存在');
-      db.prepare('DELETE FROM payments WHERE id = ?').run(pid);
+      store().db.prepare('DELETE FROM payments WHERE id = ?').run(pid);
       return sendJson(res, 200, { order: getOrder(id) });
     }
   }
@@ -1054,16 +1077,16 @@ async function handleApi(req, res, url) {
     const kind = url.searchParams.get('kind') === 'work' ? 'work' : 'pose';
     const title = cleanStr(url.searchParams.get('title') || '', 80) || (kind === 'work' ? '未命名作品' : '未命名动作');
     let category = cleanStr(url.searchParams.get('category') || '其它', 20);
-    if (!CATEGORIES.includes(category)) category = '其它';
+    if (!categories().includes(category)) category = '其它';
     let poseType = cleanStr(url.searchParams.get('poseType') || '其他', 20);
-    if (!POSE_TYPES.includes(poseType)) poseType = '其他';
+    if (!imageTypes().includes(poseType)) poseType = '其他';
     const tags = cleanTags(url.searchParams.get('tags') || '', 12);
     const exif = parseExifJson(url.searchParams.get('exif') || '{}');
     const roles = cleanRoles(url.searchParams.get('roles') || '', 8);
     const filename = `${Date.now().toString(36)}-${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}.${detected.ext}`;
-    fs.writeFileSync(path.join(uploadsDir, filename), buf);
+    fs.writeFileSync(path.join(store().uploads, filename), buf);
     const ts = nowIso();
-    const info = db.prepare('INSERT INTO poses(title, category, pose_type, tags, note, filename, thumb_filename, favorite, sample, kind, exif, roles, created_at, updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?,?,?,?)').run(
+    const info = store().db.prepare('INSERT INTO poses(title, category, pose_type, tags, note, filename, thumb_filename, favorite, sample, kind, exif, roles, created_at, updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?,?,?,?)').run(
       title, category, poseType, JSON.stringify(tags), '', filename, '', kind, JSON.stringify(exif), JSON.stringify(roles), ts, ts,
     );
     return sendJson(res, 201, { pose: getPose(Number(info.lastInsertRowid)) });
@@ -1074,7 +1097,7 @@ async function handleApi(req, res, url) {
     if (!existing) throw new HttpError(404, '动作不存在');
     const body = await readJson(req);
     const d = updatePoseFromBody(id, body, existing);
-    db.prepare('UPDATE poses SET title=?, category=?, pose_type=?, tags=?, note=?, cue=?, favorite=?, deleted=?, roles=?, updated_at=? WHERE id=?').run(
+    store().db.prepare('UPDATE poses SET title=?, category=?, pose_type=?, tags=?, note=?, cue=?, favorite=?, deleted=?, roles=?, updated_at=? WHERE id=?').run(
       d.title, d.category, d.poseType, JSON.stringify(d.tags), d.note, JSON.stringify(d.cue), d.favorite, d.deleted, JSON.stringify(d.roles), nowIso(), id,
     );
     return sendJson(res, 200, { pose: getPose(id) });
@@ -1083,10 +1106,10 @@ async function handleApi(req, res, url) {
     const id = Number(seg[2]);
     const existing = getPose(id);
     if (!existing) throw new HttpError(404, '动作不存在');
-    db.prepare('DELETE FROM poses WHERE id = ?').run(id);
-    try { fs.rmSync(path.join(uploadsDir, existing.filename), { force: true }); } catch { /* ignore */ }
+    store().db.prepare('DELETE FROM poses WHERE id = ?').run(id);
+    try { fs.rmSync(path.join(store().uploads, existing.filename), { force: true }); } catch { /* ignore */ }
     if (existing.thumbFilename) {
-      try { fs.rmSync(path.join(uploadsDir, existing.thumbFilename), { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(path.join(store().uploads, existing.thumbFilename), { force: true }); } catch { /* ignore */ }
     }
     return sendJson(res, 200, { ok: true });
   }
@@ -1099,11 +1122,11 @@ async function handleApi(req, res, url) {
     const detected = detectImage(buf);
     if (!detected || !['jpg', 'png', 'webp'].includes(detected.ext)) throw new HttpError(415, '缩略图格式不支持');
     if (existing.thumbFilename) {
-      try { fs.rmSync(path.join(uploadsDir, existing.thumbFilename), { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(path.join(store().uploads, existing.thumbFilename), { force: true }); } catch { /* ignore */ }
     }
     const thumbFilename = `${id}-thumb-${Date.now().toString(36)}.${detected.ext}`;
-    fs.writeFileSync(path.join(uploadsDir, thumbFilename), buf);
-    db.prepare('UPDATE poses SET thumb_filename=?, updated_at=? WHERE id=?').run(thumbFilename, nowIso(), id);
+    fs.writeFileSync(path.join(store().uploads, thumbFilename), buf);
+    store().db.prepare('UPDATE poses SET thumb_filename=?, updated_at=? WHERE id=?').run(thumbFilename, nowIso(), id);
     return sendJson(res, 200, { pose: getPose(id) });
   }
   if (seg[0] === 'api' && seg[1] === 'poses' && seg[3] === 'collections' && seg.length === 4 && method === 'PUT') {
@@ -1120,9 +1143,9 @@ async function handleApi(req, res, url) {
     const body = await readJson(req);
     const name = cleanStr(body.name, 40);
     if (!name) throw new HttpError(400, '请填写动作集名称');
-    const dup = db.prepare('SELECT id FROM collections WHERE name = ?').get(name);
+    const dup = store().db.prepare('SELECT id FROM collections WHERE name = ?').get(name);
     if (dup) throw new HttpError(409, '已经有同名动作集了');
-    const info = db.prepare('INSERT INTO collections(name, description, created_at) VALUES(?,?,?)').run(name, cleanStr(body.description, 200), nowIso());
+    const info = store().db.prepare('INSERT INTO collections(name, description, created_at) VALUES(?,?,?)').run(name, cleanStr(body.description, 200), nowIso());
     return sendJson(res, 201, { collection: getCollections().find((c) => c.id === Number(info.lastInsertRowid)) });
   }
   if (seg[0] === 'api' && seg[1] === 'collections' && seg.length === 3) {
@@ -1133,13 +1156,13 @@ async function handleApi(req, res, url) {
       const body = await readJson(req);
       const name = cleanStr(body.name !== undefined ? body.name : existing.name, 40);
       if (!name) throw new HttpError(400, '请填写动作集名称');
-      const dup = db.prepare('SELECT id FROM collections WHERE name = ? AND id <> ?').get(name, id);
+      const dup = store().db.prepare('SELECT id FROM collections WHERE name = ? AND id <> ?').get(name, id);
       if (dup) throw new HttpError(409, '已经有同名动作集了');
-      db.prepare('UPDATE collections SET name=?, description=? WHERE id=?').run(name, cleanStr(body.description !== undefined ? body.description : existing.description, 200), id);
+      store().db.prepare('UPDATE collections SET name=?, description=? WHERE id=?').run(name, cleanStr(body.description !== undefined ? body.description : existing.description, 200), id);
       return sendJson(res, 200, { collection: getCollections().find((c) => c.id === id) });
     }
     if (method === 'DELETE') {
-      db.prepare('DELETE FROM collections WHERE id = ?').run(id);
+      store().db.prepare('DELETE FROM collections WHERE id = ?').run(id);
       return sendJson(res, 200, { ok: true });
     }
   }
@@ -1151,16 +1174,16 @@ async function handleApi(req, res, url) {
     const raw = Array.isArray(body.poseIds) ? body.poseIds : [];
     const ids = [...new Set(raw.map(Number).filter((n) => Number.isInteger(n)))];
     const ts = nowIso();
-    db.prepare('DELETE FROM collection_poses WHERE collection_id = ?').run(id);
-    const exists = db.prepare('SELECT id FROM poses WHERE id = ?');
-    const ins = db.prepare('INSERT OR IGNORE INTO collection_poses(collection_id, pose_id, added_at) VALUES(?,?,?)');
+    store().db.prepare('DELETE FROM collection_poses WHERE collection_id = ?').run(id);
+    const exists = store().db.prepare('SELECT id FROM poses WHERE id = ?');
+    const ins = store().db.prepare('INSERT OR IGNORE INTO collection_poses(collection_id, pose_id, added_at) VALUES(?,?,?)');
     for (const pid of ids) if (exists.get(pid)) ins.run(id, pid, ts);
     return sendJson(res, 200, { collection: getCollections().find((c) => c.id === id) });
   }
 
   /* ---- 备份 ---- */
   if (pathname === '/api/backup' && method === 'GET') {
-    const { tmpZip, tmpDb, downloadName } = buildBackupZip();
+    const { tmpZip, cleanup, downloadName } = buildBackupZip();
     const stat = fs.statSync(tmpZip);
     res.writeHead(200, {
       'Content-Type': 'application/zip',
@@ -1169,12 +1192,8 @@ async function handleApi(req, res, url) {
       'Cache-Control': 'no-store',
     });
     const stream = fs.createReadStream(tmpZip);
-    const cleanup = () => {
-      try { fs.rmSync(tmpZip, { force: true }); } catch { /* ignore */ }
-      try { fs.rmSync(tmpDb, { force: true }); } catch { /* ignore */ }
-    };
     stream.on('close', cleanup);
-    stream.on('error', cleanup);
+    stream.on('error', () => res.destroy());
     stream.pipe(res);
     return;
   }
@@ -1205,6 +1224,7 @@ async function handleRequest(req, res) {
   let method = 'GET';
   try {
     url = new URL(req.url || '/', 'http://localhost');
+    if (store().id === 'makeup') url.pathname = url.pathname.slice('/makeup'.length);
     pathname = decodeURIComponent(url.pathname);
     method = req.method || 'GET';
 
@@ -1237,7 +1257,7 @@ async function handleRequest(req, res) {
     if (pathname.startsWith('/uploads/')) {
       const rel = pathname.slice('/uploads/'.length);
       if (!/^[A-Za-z0-9._-]+$/.test(rel)) return sendJson(res, 404, { error: '文件不存在' });
-      return serveFile(req, res, path.join(uploadsDir, rel), { cache: 'public, max-age=31536000, immutable' });
+      return serveFile(req, res, path.join(store().uploads, rel), { cache: 'public, max-age=31536000, immutable' });
     }
     const target = safeJoin(PUBLIC_DIR, pathname.slice(1));
     if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
@@ -1265,9 +1285,15 @@ async function handleRequest(req, res) {
 
 export async function startServer({ port = 3777, dataDir: customDataDir = '' } = {}) {
   const dir = customDataDir || process.env.STUDIO_DATA_DIR || path.join(__dirname, 'data');
-  initDb(dir);
+  const makeEntry = (id, dir) => ({ id, dir, uploads: path.join(dir, 'uploads'), db: null });
+  const boards = { photo: makeEntry('photo', dir), makeup: makeEntry('makeup', path.join(dir, 'makeup')) };
+  for (const entry of Object.values(boards)) entry.boards = boards;
 
-  const handler = (req, res) => { handleRequest(req, res); };
+  const handler = (req, res) => {
+    const makeup = /^\/makeup\/(?:api|uploads)\//.test(req.url || '');
+    const entry = boards[makeup ? 'makeup' : 'photo'];
+    storeContext.run(entry, () => handleRequest(req, res));
+  };
   let server = null;
   let actualPort = port;
   let lastErr = null;
@@ -1290,7 +1316,9 @@ export async function startServer({ port = 3777, dataDir: customDataDir = '' } =
     }
   }
   if (!server) throw lastErr || new Error('没有可用的端口');
-  activePort = actualPort;
+  actualPort = server.address().port;
+  for (const entry of Object.values(boards)) entry.port = actualPort;
+  serverStores.set(server, boards);
   server.on('error', (err) => console.error('[server]', err.message));
   return { server, port: actualPort, dataDir: dir };
 }
@@ -1303,10 +1331,12 @@ export function shutdownServer(server) {
     /* ignore */
   }
   try {
-    if (db) {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-      db.close();
-      db = null;
+    for (const entry of Object.values(serverStores.get(server) || {})) {
+      if (entry.db) {
+        entry.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        entry.db.close();
+        entry.db = null;
+      }
     }
   } catch {
     /* ignore */
