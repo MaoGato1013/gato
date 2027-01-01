@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_DIR = path.join(__dirname, 'seed');
 const APP_ID = 'shiguang-studio';
-const VERSION = '2.10.0';
+const VERSION = '2.10.1';
 const STATUSES = ['pending', 'confirmed', 'shot', 'editing', 'delivered', 'cancelled'];
 const PAY_TYPES = ['deposit', 'balance', 'other'];
 

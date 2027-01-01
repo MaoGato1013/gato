@@ -1,4 +1,4 @@
-import { PHOTO_STAGES, previousPhotoStatus, photoTransition } from './photo-orders.mjs';
+import { PHOTO_STAGES, previousPhotoStatus, photoTransition, incomeByMonth } from './photo-orders.mjs';
 import { WORKSPACE_KEY, MAKEUP_STYLES, MAKEUP_COLORS, storedWorkspace } from './workspaces.mjs';
 import { MAKEUP_PAGES, createMakeupViews } from './makeup.mjs';
 
@@ -1707,8 +1707,7 @@ function dashboardHTML() {
   const focusOrder = todayOrders[0] || upcoming[0] || null;
   const monthOrders = orders.filter((o) => o.status !== 'cancelled' && o.date.startsWith(monthKey));
   const monthDelivered = orders.filter((o) => o.status === 'delivered' && o.date.startsWith(monthKey)).length;
-  const monthPayments = orders.flatMap((o) => o.payments || []).filter((p) => (p.paidAt || '').startsWith(monthKey));
-  const monthPaid = monthPayments.reduce((sum, p) => sum + p.amountCents, 0);
+  const monthIncome = incomeByMonth(orders).get(monthKey) || { count: 0, cents: 0 };
   const outstandingOrders = activeOrders().filter((o) => o.balanceCents > 0);
   const outstanding = outstandingOrders.reduce((sum, o) => sum + o.balanceCents, 0);
   const pending = orders.filter((o) => o.status === 'pending').length;
@@ -1754,7 +1753,7 @@ function dashboardHTML() {
   const statCards = [
     { idx: '01', label: '本月排单', value: String(monthOrders.length), unit: '场', sub: `已交付 ${monthDelivered} 场`, icon: 'calendar', route: 'orders' },
     { idx: '02', label: '待确认', value: String(pending), unit: '场', sub: pending ? '记得和客户确认档期' : '档期都确认好了', icon: 'clock', route: 'orders', accent: pending > 0 },
-    { idx: '03', label: '本月已收', value: money(monthPaid), sub: `${monthPayments.length} 笔收款`, icon: 'wallet', route: 'recap' },
+    { idx: '03', label: '本月收入', value: money(monthIncome.cents), sub: `按收款日期 · ${monthIncome.count} 笔`, icon: 'wallet', route: 'recap' },
     { idx: '04', label: '待收款', value: money(outstanding), sub: `${outstandingOrders.length} 场未收清`, icon: 'wallet', route: 'orders', warn: outstanding > 0 },
   ];
 
@@ -1811,7 +1810,7 @@ function dashboardHTML() {
     <aside class="dash-side">
       <div class="card side-card">
         <div class="section-head">
-          <h2 class="section-title">本月订单回款</h2>
+          <h2 class="section-title">本月拍摄订单回款</h2>
           <span class="mini-badge">${monthOrders.length ? `${monthOrders.length} 场` : '—'}</span>
         </div>
         ${
@@ -1942,7 +1941,7 @@ function photoResults(orders) {
 function photoCardControls(o) {
   const previous = previousPhotoStatus(o);
   const next = PHOTO_STAGES[PHOTO_STAGES.indexOf(o.status) + 1];
-  const nextLabel = {confirmed:'确认定档', shot:'标记已拍', editing:'开始修图', delivered:'标记交付'};
+  const nextLabel = {confirmed:'确认定档', shot:'标记已拍摄', editing:'开始修图', delivered:'确认交付'};
   const button = (target, label, primary) => `<button type="button" class="btn ${primary ? 'primary' : 'ghost'} sm" data-action="set-order-status" data-order-id="${o.id}" data-status="${target}">${label}</button>`;
   return `<div class="photo-card-actions">${previous ? button(previous,'退回' + STATUS[previous].label,false) : ''}${next ? button(next,nextLabel[next],true) : ''}</div>`;
 }
@@ -1963,7 +1962,7 @@ function orderRowHTML(o, controls = false) {
   return `<article class="order-row${cancelled ? ' is-cancelled' : ''}" data-action="open-order" data-id="${o.id}">
     <div class="date-block"><span class="dow">${isToday ? '今天' : weekdayShort(o.date)}</span><strong>${dt.getDate()}</strong><span class="mon">${dt.getMonth() + 1}月</span></div>
     <div class="order-main">
-      <div class="order-top">${orderTypeBadge(o.orderType)}<h3>${esc(maskName(o.clientName))}</h3>${roles.map((r) => `<span class="role-chip">${esc(r)}</span>`).join('')}${activity ? `<span class="activity-chip">${icon('book')}${esc(activity)}</span>` : ''}${quick ? `<select class="photo-status-select" data-action="photo-status-menu" data-order-id="${o.id}" aria-label="更改拍摄状态">${PHOTO_STAGES.map(st => `<option value="${st}"${st === o.status ? ' selected' : ''}>${STATUS[st].label}</option>`).join('')}</select>` : statusPill(o.status)}</div>
+      <div class="order-top">${orderTypeBadge(o.orderType)}<h3>${esc(maskName(o.clientName))}</h3>${roles.map((r) => `<span class="role-chip">${esc(r)}</span>`).join('')}${activity ? `<span class="activity-chip">${icon('book')}${esc(activity)}</span>` : ''}${statusPill(o.status)}</div>
       <p class="order-meta"><span class="meta-time">${icon('clock')}${esc(orderTimeRangeText(o))}</span><span class="meta-dot">·</span><span class="meta-loc">${icon('pin')}${esc(o.location ? maskLocation(o.location) : '地点待定')}</span></p>
       <div class="order-foot">
         <span class="soft-tag">${esc(o.packageName || '未选套餐')}</span>
@@ -4437,16 +4436,16 @@ function recapStats() {
   const balance = delivered.reduce((s, o) => s + Math.max(0, o.balanceCents), 0);
   const roleCounts = new Map();
   const activityCounts = new Map();
+  const income = incomeByMonth(state.data.orders);
   const months = new Map();
   for (const o of delivered) {
     for (const r of orderRoles(o)) roleCounts.set(r, (roleCounts.get(r) || 0) + 1);
     if (o.activity) activityCounts.set(o.activity, (activityCounts.get(o.activity) || 0) + 1);
     const key = String(o.date || '').slice(0, 7);
     if (key) {
-      const cur = months.get(key) || { count: 0, total: 0, paid: 0 };
+      const cur = months.get(key) || { count: 0, total: 0 };
       cur.count++;
       cur.total += o.totalCents;
-      cur.paid += o.paidCents;
       months.set(key, cur);
     }
   }
@@ -4459,7 +4458,9 @@ function recapStats() {
     clients: new Set(delivered.map((o) => o.clientName)).size,
     roleCounts: [...roleCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN')),
     activityCounts: [...activityCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN')),
-    months: [...months.entries()].sort((a, b) => b[0].localeCompare(a[0])),
+    months: [...new Set([...months.keys(), ...income.keys()])].sort().reverse().map(key => [
+      key, { ...months.get(key), income: income.get(key)?.cents || 0 },
+    ]),
   };
 }
 
@@ -4491,8 +4492,8 @@ function recapHTML() {
       ${st.activityCounts.length ? `<div class="recap-bars">${st.activityCounts.slice(0, 12).map(([a, n]) => `<div class="recap-bar-row"><span class="recap-bar-label">${esc(a)}</span><div class="recap-bar"><i style="width:${Math.max(8, Math.round((n / maxAct) * 100))}%"></i></div><em>${n}</em></div>`).join('')}</div>` : '<p class="muted">给排单填写「活动 / 漫展」，就能看到自己在哪些活动拍得最多。</p>'}
     </section>
     <section class="recap-panel">
-      <div class="section-head"><h2 class="section-title">月度交付</h2><span class="section-note">${st.months.length} 个月</span></div>
-      ${st.months.length ? `<div class="recap-months">${st.months.map(([m, v]) => `<div class="recap-month"><strong>${esc(m)}</strong><span>${v.count} 场 · 订单 ${fmtMoney(v.total)} · 已收 ${fmtMoney(v.paid)}</span></div>`).join('')}</div>` : '<p class="muted">暂无月度数据。</p>'}
+      <div class="section-head"><h2 class="section-title">月度交付与收入</h2><span class="section-note">${st.months.length} 个月</span></div>
+      ${st.months.length ? `<div class="recap-months">${st.months.map(([m, v]) => `<div class="recap-month"><strong>${esc(m)}</strong><span>拍摄 ${v.count || 0} 场已交付 · 订单 ${fmtMoney(v.total || 0)} · 当月收入 ${fmtMoney(v.income)}</span></div>`).join('')}</div>` : '<p class="muted">暂无月度数据。</p>'}
     </section>
     <section class="recap-panel">
       <div class="section-head"><h2 class="section-title">回收站</h2><span class="section-note">${cancelledOrders().length} 场已取消</span></div>
@@ -6990,6 +6991,11 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.10.1',
+      tag: '拍摄进度与收入',
+      notes: ['排单卡片逐级前进或退回，列表跟随当前排单。', '确认交付记收尾款，收入按每笔实际收款日期归月。'],
+    },
+    {
       v: 'v2.10.0',
       tag: '摄影排单',
       notes: ['按正片和场照切换，直接查看待拍摄、拍后处理和已交付排单。','卡片上可推进或退回拍摄状态，确认交付可记入剩余尾款，退回时可保留或撤销该笔收款。'],
@@ -7441,14 +7447,14 @@ async function photoStatusOptions(order, status, total, paid) {
   if (status === 'delivered') {
     opts.collectCents = Math.max(0, total - paid);
     const ok = await confirmDialog({ title:'确认交付？', message: opts.collectCents
-      ? `交付后将记入一笔 ¥${fmtMoney(opts.collectCents)} 的尾款。请确认实际款项已到账。` : '此单没有待收尾款。',
+      ? `本次尾款 ¥${fmtMoney(opts.collectCents)} 将计入本月收入。请确认款项已到账。` : '此单没有待收尾款。',
       amountCents: opts.collectCents || null, confirmText: opts.collectCents ? '确认交付并记收' : '确认交付' });
     if (!ok) return null;
   } else if (order?.status === 'delivered') {
     const payment = order.payments.find(p => p.id === order.workflow?.receiptId);
     if (payment) {
       const result = await confirmDialog({ title:`退回到「${STATUS[status].label}」？`,
-        message:'默认保留已收款。若上次误点交付，可同时撤销那笔自动记录。', amountCents: payment.amountCents, option:`撤销交付时记入的尾款 ¥${fmtMoney(payment.amountCents)}`, confirmText:'确认更改' });
+        message:'默认保留收入。勾选撤销后，将从这笔尾款原来的收款月份扣回。', amountCents: payment.amountCents, option:`撤销交付时记入的尾款 ¥${fmtMoney(payment.amountCents)}`, confirmText:'确认更改' });
       if (!result) return null;
       opts.removeReceiptId = result.checked ? payment.id : null;
     }
@@ -7463,6 +7469,7 @@ async function changeOrderStatus(orderId, status) {
     const ok = await confirmDialog({ title: isMakeup ? '取消这份约妆？' : '取消这场拍摄？', message: isMakeup ? '取消后仍可在约妆列表中找到并恢复。' : '取消后可在排单回收站找到并恢复。', confirmText: isMakeup ? '取消约妆' : '取消拍摄', cancelText: '再想想', danger: true });
     if (!ok) return;
   }
+  const followCard = !isMakeup && state.route === 'orders' && !state.modal;
   const options = await photoStatusOptions(order, status, order.totalCents, order.paidCents);
   if (!options) return;
   try {
@@ -7473,7 +7480,21 @@ async function changeOrderStatus(orderId, status) {
   }
   if (state.modal?.type === 'order') state.modal.paymentOpen = false;
   if (isMakeup && state.modal?.type === 'shoot' && status === 'delivered') state.modal = { type: 'order', id: orderId, paymentOpen: false };
+  const targetGroup = PHOTO_GROUPS.find(([, , stages]) => stages.includes(status));
+  const follow = followCard && state.route === 'orders' && !state.modal && targetGroup;
+  if (follow) state.orderUI.status = targetGroup[0];
   await refresh();
+  if (follow && state.route === 'orders' && !state.modal) {
+    const selector = `#orderResults .order-row[data-id="${orderId}"]`;
+    if (!$(selector) && state.orderUI.q) {
+      state.orderUI.q = '';
+      render();
+    }
+    const row = $(selector);
+    const button = row?.querySelector('.photo-card-actions .primary, .photo-card-actions .btn:only-child');
+    button?.focus({ preventScroll:true });
+    row?.scrollIntoView({ block:'nearest', inline:'nearest' });
+  }
   const undo = !isMakeup && status !== 'cancelled' && !state.modal ? async () => {
     if (getOrderById(orderId)?.status === status) await changeOrderStatus(orderId, order.status);
   } : null;
@@ -8028,7 +8049,6 @@ const ACTIONS = {
     localStorage.setItem('gato-photo-list-type', el.dataset.type);
     render();
   },
-  'photo-status-menu': () => {}, // The native select handles the change.
   'order-status': (el) => {
     state.orderUI.status = el.dataset.status || 'all';
     paintOrderResults();
@@ -9116,14 +9136,6 @@ function bindEvents() {
   });
 
   document.addEventListener('change', (e) => {
-    if (e.target.dataset.action === 'photo-status-menu') {
-      const order = getOrderById(Number(e.target.dataset.orderId));
-      if (!order) return;
-      const next = e.target.value;
-      e.target.value = order.status;
-      changeOrderStatus(order.id, next).catch(err => toast(err.message, 'error'));
-      return;
-    }
     const id = e.target?.id;
     if (!id) return;
     if (id === 'orderPackage') {

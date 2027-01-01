@@ -14364,5 +14364,4 @@ html[data-theme="dark"] .role-card-stats button:hover {
 .photo-types { display: inline-flex; margin: 6px 0 14px; }
 .photo-types button { min-width: 60px; }
 .photo-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
-.photo-status-select { font: inherit; font-size: 12px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
 .toast-undo { pointer-events: auto; color: inherit; text-decoration: underline; }

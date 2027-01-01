@@ -118,7 +118,7 @@
     };
   }
   function mobileInfo() {
-    return { app: 'shiguang-studio', version: '2.10.0', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
+    return { app: 'shiguang-studio', version: '2.10.1', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
   }
 
   /* ------------------------------ IndexedDB ------------------------------ */
