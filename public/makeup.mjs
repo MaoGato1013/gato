@@ -1,7 +1,7 @@
 import { MAKEUP_STYLES, MAKEUP_COLORS } from './workspaces.mjs';
 
 export const MAKEUP_PAGES = {
-  dashboard: '工作台', orders: '妆约', calendar: '日历', poses: '妆面参考',
+  dashboard: '工作台', orders: '约妆', calendar: '日历', poses: '妆面参考',
   works: '妆造案例', packages: '妆造项目', clients: '客户档案', more: '更多', settings: '设置',
 };
 
@@ -13,7 +13,7 @@ export function createMakeupViews({ state, esc, icon, pageHead, modalWrap, today
   };
   const options = (values, selected) => values.map(v => `<option value="${esc(v)}"${v === selected ? ' selected' : ''}>${esc(v)}</option>`).join('');
   const nav = (route, label, glyph) => `<button class="btn ghost" data-action="nav" data-route="${route}">${icon(glyph)}${label}</button>`;
-  const addOrder = '<button class="btn primary" data-action="new-order">新增妆约</button>';
+  const addOrder = '<button class="btn primary" data-action="new-order">新增约妆</button>';
   const close = `<button type="button" class="icon-btn" data-action="close-modal" aria-label="关闭">${icon('x')}</button>`;
   function dashboard() {
     const today = todayStr();
@@ -24,14 +24,14 @@ export function createMakeupViews({ state, esc, icon, pageHead, modalWrap, today
     const list = ordered.filter(o => o.date === today);
     const balance = active.reduce((sum, o) => sum + Math.max(0, o.balanceCents), 0);
     return `${pageHead({title:'妆娘工作台', eyebrow:'', actions:addOrder})}
-      <section class="makeup-next"><div><p>${next ? (next.date === today && next.startTime <= now ? '当前妆约' : '下一位开妆') : fmtDateCN(today)}</p>
+      <section class="makeup-next"><div><p>${next ? (next.date === today && next.startTime <= now ? '当前约妆' : '下一位开妆') : fmtDateCN(today)}</p>
       <h2>${next ? esc(next.startTime) : '暂无待开妆预约'}</h2>
       ${next ? `<p>${esc(fmtDateCN(next.date))} · ${esc(maskName(next.clientName))} · ${esc(next.activity || next.packageName || '妆造')}<br>${esc(next.endTime)} 前完妆</p>` : ''}</div>
       ${next ? `<button class="btn" data-action="open-shoot" data-id="${next.id}">${icon('sparkles')}开始化妆</button>` : nav('calendar','查看日历','calendar')}</section>
-      <div class="makeup-metrics"><div><span>今日妆约</span><strong>${list.length} 位</strong></div><div><span>待收尾款</span><strong>${money(balance)}</strong></div></div>
+      <div class="makeup-metrics"><div><span>今日约妆</span><strong>${list.length} 位</strong></div><div><span>待收尾款</span><strong>${money(balance)}</strong></div></div>
       <div class="makeup-links">${nav('poses','妆面参考','image')}${nav('works','妆造案例','works')}${nav('packages','妆造项目','tag')}</div>
-      <div class="section-head"><h2>今日安排</h2>${nav('orders','全部妆约','book')}</div>
-      ${list.length ? `<div class="order-list">${list.map(orderRowHTML).join('')}</div>` : '<div class="empty-state small"><p>今天还没有妆约。</p></div>'}`;
+      <div class="section-head"><h2>今日安排</h2>${nav('orders','全部约妆','book')}</div>
+      ${list.length ? `<div class="order-list">${list.map(orderRowHTML).join('')}</div>` : '<div class="empty-state small"><p>今天还没有约妆。</p></div>'}`;
   }
   function form(m) {
     const o = m.id ? getOrderById(m.id) : null;
@@ -40,7 +40,7 @@ export function createMakeupViews({ state, esc, icon, pageHead, modalWrap, today
     const serviceOptions = state.data.packages.filter(p => p.active || p.id === value.packageId).map(p =>
       `<option value="${p.id}"${p.id === value.packageId ? ' selected' : ''}>${esc(p.name)} · ${money(p.priceCents)}</option>`).join('');
     return modalWrap(`<form data-form="order" data-id="${o?.id ?? ''}">
-      <div class="modal-head"><h2 id="orderFormTitle" tabindex="-1">${o ? '编辑妆约' : '新增妆约'}</h2>${close}</div>
+      <div class="modal-head"><h2 id="orderFormTitle" tabindex="-1">${o ? '编辑约妆' : '新增约妆'}</h2>${close}</div>
       <div class="modal-body">
         <label class="field"><span>客户 / 角色 / CN <i>*</i></span><input id="orderClientRole" name="clientRole" required maxlength="240" autocomplete="off" value="${esc((value.clientName || '') + (roles ? ' / ' + roles : ''))}" placeholder="客户称呼，可在 / 后填角色"></label>
         <div class="form-grid two order-grid"><label class="field"><span>预约日期</span><input type="date" id="orderDate" name="date" required value="${esc(value.date || todayStr())}"></label>
@@ -53,22 +53,23 @@ export function createMakeupViews({ state, esc, icon, pageHead, modalWrap, today
         <label class="field"><span>状态</span><select name="status">${Object.entries(statuses).map(([key, item]) => `<option value="${key}" ${(value.status || 'pending') === key ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label></div>
         <div class="form-grid two order-grid"><label class="field"><span>全款（元）</span><input type="number" inputmode="decimal" id="orderTotal" name="total" min="0" step="0.01" value="${o ? centsToInput(o.totalCents) : ''}"></label>
         <label class="field"><span>${o ? '已收（元）' : '定金（元）'}</span><input id="orderDeposit" name="deposit" type="number" inputmode="decimal" min="0" step="0.01" ${o ? 'readonly' : ''} value="${o ? centsToInput(o.paidCents) : ''}"></label></div>
+        <label class="field"><span>待收尾款（元）</span><input id="orderBalance" class="order-auto-input" readonly tabindex="-1" value="${o ? centsToInput(Math.max(0, o.balanceCents)) : ''}" placeholder="自动计算"></label>
         <label class="field"><span>妆造要求</span><textarea name="notes" rows="2" maxlength="3000" placeholder="妆风、色系、造型或客人的特别要求">${esc(value.notes || '')}</textarea></label>
         <label class="field"><span>联系方式</span><input name="wechat" maxlength="40" value="${esc(value.wechat || '')}" placeholder="微信 / QQ"></label>
-      </div><div class="modal-foot"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn primary" type="submit">${o ? '保存修改' : '创建妆约'}</button></div></form>`, 'md');
+      </div><div class="modal-foot"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn primary" type="submit">${o ? '保存修改' : '创建约妆'}</button></div></form>`, 'md');
   }
   function onsite(m) {
     const o = getOrderById(m.orderId);
     if (!o) return '';
     const refs = o.poseIds.map(getPose).filter(Boolean);
     return modalWrap(`<div class="modal-head"><div><p class="eyebrow">${esc(fmtDateCN(o.date))}</p><h2>开始化妆</h2></div>${close}</div>
-      <div class="modal-body"><div class="makeup-next"><div><p>最晚完妆</p><h2>${esc(o.endTime)}</h2><p>${esc(maskName(o.clientName))} · ${esc(o.activity || o.packageName || '妆约')} · ${esc(o.startTime)} 开妆</p></div></div>
+      <div class="modal-body"><div class="makeup-next"><div><p>最晚完妆</p><h2>${esc(o.endTime)}</h2><p>${esc(maskName(o.clientName))} · ${esc(o.activity || o.packageName || '约妆')} · ${esc(o.startTime)} 开妆</p></div></div>
       <h3>妆造要求</h3><p class="makeup-notes">${esc(o.notes ? maskNote(o.notes) : '尚未填写妆造要求')}</p>
       ${o.location ? `<p>${icon('pin')} ${esc(maskLocation(o.location))}</p>` : ''}
       <div class="section-head"><h3>本单妆面参考</h3><button class="btn ghost sm" data-action="shoot-pick">选择参考图</button></div>
       <div class="ref-grid">${refs.map(p => `<button class="ref-card" data-action="makeup-inspect" data-id="${p.id}" data-order="${o.id}"><img src="${esc(p.thumbUrl)}" alt="${esc(p.title)}"><span>${esc(p.title)}</span></button>`).join('')}</div>
       ${!refs.length ? '<p class="hint">可从妆面参考库选图。</p>' : ''}</div>
-      <div class="modal-foot"><button class="btn ghost" data-action="open-order" data-id="${o.id}">查看妆约</button><button class="btn primary" data-action="set-order-status" data-order-id="${o.id}" data-status="delivered">标记已完成</button></div>`,'lg');
+      <div class="modal-foot"><button class="btn ghost" data-action="open-order" data-id="${o.id}">查看约妆</button><button class="btn primary" data-action="set-order-status" data-order-id="${o.id}" data-status="delivered">标记已完成</button></div>`,'lg');
   }
   function galleryItems() {
     const route = state.route === 'works' ? 'works' : 'poses';
@@ -114,7 +115,7 @@ export function createMakeupViews({ state, esc, icon, pageHead, modalWrap, today
     return `${pageHead({eyebrow:'',title:'更多'})}<div class="makeup-tools">${[['calendar','日历','calendar'],['poses','妆面参考','image'],['works','妆造案例','works'],['clients','客户档案','users'],['packages','妆造项目','tag'],['settings','设置与备份','settings']].map(t => nav(...t)).join('')}</div>`;
   }
   function help(onboarding) {
-    return modalWrap(`<div class="modal-head"><h2>妆娘工作台</h2></div><div class="modal-body"><p>在工作台的 Gato 右侧切换接单板块。新增妆约后，可在详情里记收款、选参考图。</p>
+    return modalWrap(`<div class="modal-head"><h2>妆娘工作台</h2></div><div class="modal-body"><p>在工作台的 Gato 右侧切换接单板块。新增约妆后，可在详情里记收款、选参考图。</p>
       <p>点「开始化妆」查看本单要求和完妆时限。「更多」中可以管理服务项目和客户档案。</p></div>
       <div class="modal-foot"><button class="btn primary" data-action="${onboarding ? 'onboarding-skip' : 'close-modal'}">知道了</button></div>`, 'sm');
   }

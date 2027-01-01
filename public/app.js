@@ -924,7 +924,7 @@ function shellHTML() {
   const dark = state.theme === 'dark';
 
   const navGroups = isMakeup ? [
-    { label: '妆约安排', items: [{route:'dashboard', label:'工作台', icon:'home'}, {route:'orders', label:'妆约', icon:'book', badge:pendingCount}, {route:'calendar', label:'日历', icon:'calendar'}] },
+    { label: '约妆安排', items: [{route:'dashboard', label:'工作台', icon:'home'}, {route:'orders', label:'约妆', icon:'book', badge:pendingCount}, {route:'calendar', label:'日历', icon:'calendar'}] },
     { label: '妆造', items: [{route:'poses', label:'妆面参考', icon:'image', count:poseCount}, {route:'works', label:'妆造案例', icon:'works', count:workCount}] },
     { label: '经营', items: [{route:'packages', label:'妆造项目', icon:'tag'}, {route:'clients', label:'客户档案', icon:'users'}, {route:'settings', label:'设置', icon:'settings'}] },
   ] : [
@@ -988,7 +988,7 @@ function shellHTML() {
 
   const bottomItems = [
     { route: 'dashboard', label: '工作台', icon: 'home' },
-    { route: 'orders', label: isMakeup ? '妆约' : '排单', icon: 'book', badge: pendingCount, also: ['calendar'] },
+    { route: 'orders', label: isMakeup ? '约妆' : '排单', icon: 'book', badge: pendingCount, also: ['calendar'] },
     { route: isMakeup ? 'poses' : 'online', label: isMakeup ? '妆面' : '动作', icon: 'image', also: isMakeup ? ['works'] : ['poses', 'roles'] },
     { route: 'more', label: '更多', icon: 'more' },
   ];
@@ -1043,12 +1043,12 @@ function shellHTML() {
       </div>
       <div class="topbar-right">
         <button type="button" class="topbar-cmd" data-action="open-command" title="全局命令面板 (⌘K / Ctrl+K)">
-          ${icon('search')}<span>${isMakeup ? '搜索妆约、客户、妆面…' : '搜索排单、客户、动作…'}</span><kbd>⌘K</kbd>
+          ${icon('search')}<span>${isMakeup ? '搜索约妆、客户、妆面…' : '搜索排单、客户、动作…'}</span><kbd>⌘K</kbd>
         </button>
         <button type="button" class="topbar-privacy${state.privacy ? ' on' : ''}" data-action="toggle-privacy" title="${state.privacy ? '全局数据已脱敏，点击临时显示明文' : '当前显示明文，点击开启全局脱敏'}">
           ${icon('eye')}<span>${state.privacy ? '已脱敏' : '明文'}</span>
         </button>
-        <button type="button" class="btn primary sm topbar-new" data-action="new-order">${icon('plus')}<span>${isMakeup ? '新增妆约' : '新增排单'}</span></button>
+        <button type="button" class="btn primary sm topbar-new" data-action="new-order">${icon('plus')}<span>${isMakeup ? '新增约妆' : '新增排单'}</span></button>
         <button type="button" class="icon-btn sm topbar-icon" data-action="toggle-theme" aria-label="切换明暗主题" title="${dark ? '切换到浅色模式' : '切换到深色模式'}">${icon(dark ? 'sun' : 'moon')}</button>
         <button type="button" class="icon-btn sm topbar-icon" data-action="open-help" aria-label="使用帮助" title="使用帮助">${icon('info')}</button>
       </div>
@@ -1087,7 +1087,7 @@ function shellHTML() {
       <span class="mac-dock-ripple" aria-hidden="true"></span>
       ${[
         { route: 'dashboard', label: '工作台', icon: 'home', tone: 'blue', tip: '工作台 · 概览与档期' },
-        { route: 'orders', label: isMakeup ? '妆约' : '排单', icon: 'book', tone: 'indigo', badge: pendingCount, also: ['calendar'], tip: isMakeup ? '妆约与日历' : '排单 · 含日历视图' },
+        { route: 'orders', label: isMakeup ? '约妆' : '排单', icon: 'book', tone: 'indigo', badge: pendingCount, also: ['calendar'], tip: isMakeup ? '约妆与日历' : '排单 · 含日历视图' },
         { route: isMakeup ? 'poses' : 'online', label: isMakeup ? '妆面' : '动作', icon: 'image', tone: 'rose', also: isMakeup ? ['works'] : ['poses', 'roles'], tip: isMakeup ? '妆面参考与妆造案例' : '动作 · 动作库 / 随机 / 角色' },
         { route: 'more', label: '更多', icon: 'more', tone: 'steel', also: isMakeup ? ['packages','settings','clients'] : ['works','packages','settings','clients','studio','recap'], tip: isMakeup ? '更多妆造工具' : '更多 · 作品 / 工坊 / 复盘 / 客户 / 设置' },
       ]
@@ -1934,7 +1934,7 @@ function orderActivities() {
 
 function ordersHTML() {
   if (isMakeup) {
-    return `${pageHead({ eyebrow: '', title: '妆约', actions: '<button type="button" class="btn primary" data-action="new-order">新增妆约</button>' })}
+    return `${pageHead({ eyebrow: '', title: '约妆', actions: '<button type="button" class="btn primary" data-action="new-order">新增约妆</button>' })}
       ${scheduleTabsHTML('orders')}
       <div class="search-row"><label class="search-box">${icon('search')}<input id="orderSearch" type="search" placeholder="搜索客户、角色、妆风、地点或项目" value="${esc(state.orderUI.q)}"></label></div>
       <div id="orderResults">${orderResultsHTML()}</div>`;
@@ -1996,14 +1996,14 @@ function orderResultsHTML() {
   if (!allOrders.length) {
     body = `<div class="empty-state big">
       <span class="empty-ico">${icon('book')}</span>
-      <h3>${isMakeup ? '还没有妆约' : '还没有排单'}</h3>
+      <h3>${isMakeup ? '还没有约妆' : '还没有排单'}</h3>
       <p>${isMakeup ? '记下第一位客人的开妆和完妆时间。' : '从第一场拍摄开始：记下客户、时间和地点，后面收款、找动作都挂在这场排单上。'}</p>
-      <button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增第一份妆约' : '新增第一场排单'}</button>
+      <button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增第一份约妆' : '新增第一场排单'}</button>
     </div>`;
   } else if (!list.length) {
     body = `<div class="empty-state">
       <span class="empty-ico">${icon('search')}</span>
-      <h3>${isMakeup ? '没有符合条件的妆约' : '没有符合条件的排单'}</h3>
+      <h3>${isMakeup ? '没有符合条件的约妆' : '没有符合条件的排单'}</h3>
       <p>换个关键词，或者清空筛选看看全部排单。</p>
       <button type="button" class="btn ghost" data-action="order-clear-filters">清空筛选</button>
     </div>`;
@@ -2083,18 +2083,18 @@ function clientCardHTML(c) {
       ${c.pending ? `<span class="client-pending">${c.pending} 场待确认</span>` : ''}
     </div>
     <div class="client-stats">
-      <div><b>${c.shootCount}</b><span>${isMakeup ? '妆约次数' : '拍摄场次'}</span></div>
+      <div><b>${c.shootCount}</b><span>${isMakeup ? '约妆次数' : '拍摄场次'}</span></div>
       <div><b>${money(c.totalCents)}</b><span>累计订单</span></div>
       <div><b>${money(c.paidCents)}</b><span>已收</span></div>
       <div><b class="${c.outstandingCents > 0 ? 'warn' : ''}">${money(c.outstandingCents)}</b><span>待收</span></div>
     </div>
     ${roles.length || c.activities.size ? `<div class="client-tags">${roles.map((r) => `<span class="role-chip">${esc(r)}</span>`).join('')}${[...c.activities].map((a) => `<span class="activity-chip">${icon('book')}${esc(a)}</span>`).join('')}</div>` : ''}
     <div class="client-dates">
-      <span>${isMakeup ? '最近妆约' : '最近拍摄'}：${c.lastDate ? esc(fmtDateCN(c.lastDate)) : '—'}</span>
+      <span>${isMakeup ? '最近约妆' : '最近拍摄'}：${c.lastDate ? esc(fmtDateCN(c.lastDate)) : '—'}</span>
       <span>下一场：${c.nextDate ? esc(fmtDateCN(c.nextDate)) : '暂无'}</span>
     </div>
     <div class="client-foot">
-      <button type="button" class="btn ghost sm" data-action="client-orders" data-name="${esc(c.name)}">${icon('book')}${isMakeup ? '查看妆约' : '查看排单'}</button>
+      <button type="button" class="btn ghost sm" data-action="client-orders" data-name="${esc(c.name)}">${icon('book')}${isMakeup ? '查看约妆' : '查看排单'}</button>
       <span class="client-foot-hint">共 ${c.orders.length} 场记录</span>
     </div>
   </article>`;
@@ -2111,8 +2111,8 @@ function clientListHTML() {
     return `<div class="empty-state big">
       <span class="empty-ico">${icon('users')}</span>
       <h3>还没有客户档案</h3>
-      <p>${isMakeup ? '创建妆约后，这里会列出每位客户的妆约、角色和收款。' : '第一次给客户排单后，这里会自动按客户汇总拍摄场次、角色、收款和下一场约拍。'}</p>
-      <button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增妆约' : '新增排单'}</button>
+      <p>${isMakeup ? '创建约妆后，这里会列出每位客户的约妆、角色和收款。' : '第一次给客户排单后，这里会自动按客户汇总拍摄场次、角色、收款和下一场约拍。'}</p>
+      <button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增约妆' : '新增排单'}</button>
     </div>`;
   }
   if (!list.length) {
@@ -2127,7 +2127,7 @@ function clientsHTML() {
   return `${pageHead({
     eyebrow: 'CLIENTS',
     title: isMakeup ? '客户档案' : '客户 / Coser 档案',
-    sub: isMakeup ? '查看每位客户的妆约、收款和下次预约。' : '自动从排单汇总：拍过几场、约过哪些角色、还差多少尾款，一眼看清。',
+    sub: isMakeup ? '查看每位客户的约妆、收款和下次预约。' : '自动从排单汇总：拍过几场、约过哪些角色、还差多少尾款，一眼看清。',
   })}
   <div class="search-row">
     <div class="search-box">${icon('search')}<input id="clientSearch" type="search" placeholder="${isMakeup ? '搜索客户、QQ/微信、角色或妆风…' : '搜索客户、QQ/微信、角色、活动…'}" value="${esc(q)}" autocomplete="off"></div>
@@ -3234,7 +3234,7 @@ function calendarHTML() {
               : '<div class="week-free">空闲</div>'
           }
         </div>
-        <button type="button" class="week-add" data-action="new-order" data-date="${ds}">${icon('plus')}${isMakeup ? '妆约' : '排单'}</button>
+        <button type="button" class="week-add" data-action="new-order" data-date="${ds}">${icon('plus')}${isMakeup ? '约妆' : '排单'}</button>
       </article>`;
     }
     main = `<div class="week-grid">${cols}</div>`;
@@ -3244,7 +3244,7 @@ function calendarHTML() {
     eyebrow: 'CALENDAR',
     title: '日历',
     sub: '一眼看清哪天有空、哪天已排满。点日期可以看到当天全部安排。',
-    actions: `<button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增妆约' : '新增排单'}</button>`,
+    actions: `<button type="button" class="btn primary" data-action="new-order">${icon('plus')}${isMakeup ? '新增约妆' : '新增排单'}</button>`,
   })}
   ${scheduleTabsHTML('calendar')}
   <div class="cal-toolbar">
@@ -3616,8 +3616,8 @@ function inspirationTabsHTML(active) {
 }
 
 function scheduleTabsHTML(active) {
-  return `<div class="inspiration-tabs" role="tablist" aria-label="${isMakeup ? '妆约与日历' : '排单与日历'}">
-    <button type="button" class="insp-tab${active === 'orders' ? ' on' : ''}" data-action="nav" data-route="orders">${icon('book')}${isMakeup ? '妆约' : '排单'}</button>
+  return `<div class="inspiration-tabs" role="tablist" aria-label="${isMakeup ? '约妆与日历' : '排单与日历'}">
+    <button type="button" class="insp-tab${active === 'orders' ? ' on' : ''}" data-action="nav" data-route="orders">${icon('book')}${isMakeup ? '约妆' : '排单'}</button>
     <button type="button" class="insp-tab${active === 'calendar' ? ' on' : ''}" data-action="nav" data-route="calendar">${icon('calendar')}日历</button>
   </div>`;
 }
@@ -4783,7 +4783,7 @@ function commandCandidates(query) {
   const items = [];
 
   const quickActions = isMakeup ? [
-    {group:'快捷操作', icon:'plus', title:'新增妆约', sub:'预约妆造服务', kind:'action', action:'new-order'},
+    {group:'快捷操作', icon:'plus', title:'新增约妆', sub:'预约妆造服务', kind:'action', action:'new-order'},
     {group:'快捷操作', icon:'upload', title:'添加妆面参考', sub:'从相册选择图片', kind:'action', action:'open-upload'},
     {group:'快捷操作', icon:'works', title:'添加妆造案例', sub:'记录已完成的造型', kind:'action', action:'open-work-upload'},
   ] : [
@@ -4843,7 +4843,7 @@ function commandCandidates(query) {
         group: '客户档案',
         icon: 'users',
         title: maskName(c.name),
-        sub: `${c.shootCount} ${isMakeup ? '份妆约' : '场拍摄'} · 累计 ${money(c.totalCents)}`,
+        sub: `${c.shootCount} ${isMakeup ? '份约妆' : '场拍摄'} · 累计 ${money(c.totalCents)}`,
         kind: 'client',
         name: c.name,
       });
@@ -5043,7 +5043,7 @@ function renderModal() {
 }
 
 function orderTypeLabel(type) {
-  if (isMakeup) return '妆约';
+  if (isMakeup) return '约妆';
   return type === 'event' ? '场照' : '正片';
 }
 
@@ -5362,7 +5362,7 @@ function orderDetailHTML(m) {
       </button>`;
     }).join('')}
   </div>
-  ${cancelled ? `<div class="cancel-note">${icon('alert')}<span>${isMakeup ? '这份妆约已取消。' : '这场拍摄已取消。'}</span><button type="button" class="link" data-action="set-order-status" data-status="confirmed" data-order-id="${o.id}">${isMakeup ? '恢复预约' : '恢复为已定档'}</button></div>` : `<button type="button" class="link-quiet cancel-link" data-action="cancel-order" data-order-id="${o.id}">${isMakeup ? '取消妆约' : '取消这场拍摄'}</button>`}`;
+  ${cancelled ? `<div class="cancel-note">${icon('alert')}<span>${isMakeup ? '这份约妆已取消。' : '这场拍摄已取消。'}</span><button type="button" class="link" data-action="set-order-status" data-status="confirmed" data-order-id="${o.id}">${isMakeup ? '恢复预约' : '恢复为已定档'}</button></div>` : `<button type="button" class="link-quiet cancel-link" data-action="cancel-order" data-order-id="${o.id}">${isMakeup ? '取消约妆' : '取消这场拍摄'}</button>`}`;
 
   const paymentsHTML = o.payments.length
     ? o.payments
@@ -5419,7 +5419,7 @@ function orderDetailHTML(m) {
       <div class="money-card">
         <div class="money-head"><div><span class="detail-label">订单金额</span><strong class="money-total">${money(total)}</strong></div><span class="money-state${balance <= 0 && total > 0 ? ' clear' : ''}">${total === 0 ? '未填写金额' : balance <= 0 ? '已收清' : `已收 ${pct}%`}</span></div>
         <div class="bar"><span style="width:${pct}%"></span></div>
-        <div class="money-stats"><div><span>已收</span><strong>${money(paid)}</strong></div><div><span>${balance < 0 ? '多收' : '待收'}</span><strong${balance > 0 ? ' class="warn"' : ''}>${money(Math.abs(balance))}</strong></div></div>
+        <div class="money-stats"><div><span>已收</span><strong>${money(paid)}</strong></div><div><span>${balance < 0 ? '多收' : isMakeup ? '待收尾款' : '待收'}</span><strong${balance > 0 ? ' class="warn"' : ''}>${money(Math.abs(balance))}</strong></div></div>
         <div class="pay-list">${paymentsHTML}</div>
         <button type="button" class="btn ghost sm" data-action="toggle-payment">${icon('plus')}记录收款</button>
         ${payForm}
@@ -5443,8 +5443,8 @@ function orderDetailHTML(m) {
       </div>
     </div>
     <div class="modal-foot between">
-      <button type="button" class="link-danger" data-action="delete-order" data-order-id="${o.id}">${icon('trash')}${isMakeup ? '删除妆约' : '删除排单'}</button>
-      <div class="foot-actions">${!isMakeup && o.status === 'delivered' ? `<button type="button" class="btn ghost" data-action="order-recap" data-id="${o.id}">${icon('eye')}交付复盘</button>` : ''}<button type="button" class="btn ghost" data-action="close-modal">关闭</button><button type="button" class="btn primary" data-action="edit-order" data-id="${o.id}">${icon('edit')}${isMakeup ? '编辑妆约' : '编辑排单'}</button></div>
+      <button type="button" class="link-danger" data-action="delete-order" data-order-id="${o.id}">${icon('trash')}${isMakeup ? '删除约妆' : '删除排单'}</button>
+      <div class="foot-actions">${!isMakeup && o.status === 'delivered' ? `<button type="button" class="btn ghost" data-action="order-recap" data-id="${o.id}">${icon('eye')}交付复盘</button>` : ''}<button type="button" class="btn ghost" data-action="close-modal">关闭</button><button type="button" class="btn primary" data-action="edit-order" data-id="${o.id}">${icon('edit')}${isMakeup ? '编辑约妆' : '编辑排单'}</button></div>
     </div>`;
   return modalWrap(inner, 'lg');
 }
@@ -5906,7 +5906,7 @@ function syncOrderConflict() {
     const names = [...new Set(conflicts.map(o => maskName(o.clientName)))].join('、');
     messages.push(`与「${names}」${conflicts[0].startTime}–${conflicts[0].endTime} 的预约重叠`);
   }
-  if (other) messages.push(isMakeup ? '该时段已有摄影排单' : '该时段已有妆约');
+  if (other) messages.push(isMakeup ? '该时段已有摄影排单' : '该时段已有约妆');
   box.classList.toggle('hidden', !messages.length);
   box.innerHTML = messages.length ? `${icon('alert')}<span>${esc(messages.join('。'))}，仍可保存。</span>` : '';
 }
@@ -5916,7 +5916,7 @@ function syncOrderConflict() {
 function dayModalHTML(m) {
   const list = ordersOnDate(m.date);
   const inner = `<div class="modal-head">
-      <div><p class="eyebrow">DAY PLAN</p><h2>${fmtDateFull(m.date)}</h2><p class="modal-sub">${list.length ? `${list.length} ${isMakeup ? '份妆约' : '场拍摄'}` : (isMakeup ? '这一天还没有妆约' : '这一天还没有排单')}</p></div>
+      <div><p class="eyebrow">DAY PLAN</p><h2>${fmtDateFull(m.date)}</h2><p class="modal-sub">${list.length ? `${list.length} ${isMakeup ? '份约妆' : '场拍摄'}` : (isMakeup ? '这一天还没有约妆' : '这一天还没有排单')}</p></div>
       <button type="button" class="icon-btn" data-action="close-modal" aria-label="关闭">${icon('x')}</button>
     </div>
     <div class="modal-body">
@@ -5924,7 +5924,7 @@ function dayModalHTML(m) {
     </div>
     <div class="modal-foot">
       <button type="button" class="btn ghost" data-action="close-modal">关闭</button>
-      <button type="button" class="btn primary" data-action="new-order" data-date="${esc(m.date)}">${icon('plus')}${isMakeup ? '在这天新增妆约' : '在这天新增排单'}</button>
+      <button type="button" class="btn primary" data-action="new-order" data-date="${esc(m.date)}">${icon('plus')}${isMakeup ? '在这天新增约妆' : '在这天新增排单'}</button>
     </div>`;
   return modalWrap(inner, 'md');
 }
@@ -5959,12 +5959,12 @@ function posePickerHTML(m) {
   const posesAll = poseLib();
   let grid;
   if (!posesAll.length) {
-    grid = `<div class="empty-state small"><span class="empty-ico">${icon('image')}</span><h3>${isMakeup ? '妆面参考库是空的' : '动作库是空的'}</h3><p>${isMakeup ? '在妆面参考页添加图片后，就可以关联给这份妆约。' : '先上传一些动作参考图，再回来关联给这场拍摄。'}</p></div>`;
+    grid = `<div class="empty-state small"><span class="empty-ico">${icon('image')}</span><h3>${isMakeup ? '妆面参考库是空的' : '动作库是空的'}</h3><p>${isMakeup ? '在妆面参考页添加图片后，就可以关联给这份约妆。' : '先上传一些动作参考图，再回来关联给这场拍摄。'}</p></div>`;
   } else {
     grid = pickerGridHTML(m.selected, m.q || '', posesAll);
   }
   const inner = `<div class="modal-head">
-      <div><p class="eyebrow">POSE REFERENCES</p><h2>为「${esc(maskName(order.clientName))}」${isMakeup ? '选择妆面参考' : '选择动作'}</h2><p class="modal-sub">${fmtDateCN(order.date)} ${esc(order.startTime)} · ${isMakeup ? '参考图将出现在这份妆约里' : '选中的动作会出现在排单详情里'}</p></div>
+      <div><p class="eyebrow">POSE REFERENCES</p><h2>为「${esc(maskName(order.clientName))}」${isMakeup ? '选择妆面参考' : '选择动作'}</h2><p class="modal-sub">${fmtDateCN(order.date)} ${esc(order.startTime)} · ${isMakeup ? '参考图将出现在这份约妆里' : '选中的动作会出现在排单详情里'}</p></div>
       <button type="button" class="icon-btn" data-action="picker-cancel" aria-label="返回">${icon('x')}</button>
     </div>
     <div class="picker-toolbar">
@@ -6845,7 +6845,7 @@ function packageFormHTML(m) {
         <label class="field"><span>${isMakeup ? '化妆时长（分钟）' : '拍摄时长（分钟）'}</span><input name="duration" type="number" min="5" step="5" inputmode="numeric" value="${p ? p.durationMin : 90}"></label>
       </div>
       <label class="field"><span>${isMakeup ? '服务内容' : '套餐说明'}</span><textarea name="description" rows="3" placeholder="${isMakeup ? '妆面、发型、是否含上门或跟妆…' : '包含的服装、精修张数、交付内容…'}">${esc(p?.description || '')}</textarea></label>
-      <label class="check-row"><input type="checkbox" name="active" ${p ? (p.active ? 'checked' : '') : 'checked'}><span>${isMakeup ? '启用，可在妆约中选择' : '启用（排单时可以选择这个套餐）'}</span></label>
+      <label class="check-row"><input type="checkbox" name="active" ${p ? (p.active ? 'checked' : '') : 'checked'}><span>${isMakeup ? '启用，可在约妆中选择' : '启用（排单时可以选择这个套餐）'}</span></label>
     </div>
     <div class="modal-foot">
       <button type="button" class="btn ghost" data-action="close-modal">取消</button>
@@ -6940,9 +6940,14 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.9.1',
+      tag: '约妆尾款',
+      notes: ['妆娘板块统一使用「约妆」。新增约妆时自动计算待收尾款，编辑时按累计已收金额重算。'],
+    },
+    {
       v: 'v2.9.0',
       tag: '双工作台',
-      notes: ['在 Gato 右侧切换摄影接单与妆娘接单，App 记住上次选择。', '两边分别管理预约、收款、客户、服务项目和图片。妆约可记录开妆、完妆时间和妆造要求，现场查看参考图。', '跨板块撞期时提醒。新版手机备份同时保存两个板块，旧备份只恢复摄影。'],
+      notes: ['在 Gato 右侧切换摄影接单与妆娘接单，App 记住上次选择。', '两边分别管理预约、收款、客户、服务项目和图片。约妆可记录开妆、完妆时间和妆造要求，现场查看参考图。', '跨板块撞期时提醒。新版手机备份同时保存两个板块，旧备份只恢复摄影。'],
     },
     {
       v: 'v2.8.1',
@@ -7372,7 +7377,7 @@ async function togglePoseFavorite(id, btnEl) {
 
 async function changeOrderStatus(orderId, status) {
   if (status === 'cancelled') {
-    const ok = await confirmDialog({ title: isMakeup ? '取消这份妆约？' : '取消这场拍摄？', message: '排单会保留在「历史与已取消」里，之后仍然可以恢复。', confirmText: isMakeup ? '取消妆约' : '取消拍摄', cancelText: '再想想', danger: true });
+    const ok = await confirmDialog({ title: isMakeup ? '取消这份约妆？' : '取消这场拍摄？', message: isMakeup ? '取消后仍可在约妆列表中找到并恢复。' : '排单会保留在「历史与已取消」里，之后仍然可以恢复。', confirmText: isMakeup ? '取消约妆' : '取消拍摄', cancelText: '再想想', danger: true });
     if (!ok) return;
   }
   try {
@@ -7384,13 +7389,13 @@ async function changeOrderStatus(orderId, status) {
   if (state.modal?.type === 'order') state.modal.paymentOpen = false;
   if (isMakeup && state.modal?.type === 'shoot' && status === 'delivered') state.modal = { type: 'order', id: orderId, paymentOpen: false };
   await refresh();
-  toast(status === 'cancelled' ? (isMakeup ? '妆约已取消' : '已取消这场拍摄') : `状态已改为「${STATUS[status].label}」`);
+  toast(status === 'cancelled' ? (isMakeup ? '约妆已取消' : '已取消这场拍摄') : `状态已改为「${STATUS[status].label}」`);
 }
 
 async function deleteOrder(orderId) {
   const o = getOrderById(orderId);
   if (!o) return;
-  const ok = await confirmDialog({ title: isMakeup ? '删除这份妆约？' : '删除这条排单？', message: `「${o.clientName}」${fmtDateCN(o.date)} 的排单，以及它的收款记录和动作关联都会一并删除，无法恢复。`, confirmText: '删除排单', danger: true });
+  const ok = await confirmDialog({ title: isMakeup ? '删除这份约妆？' : '删除这条排单？', message: `「${o.clientName}」${fmtDateCN(o.date)} 的${isMakeup ? '约妆，以及它的收款记录和参考图关联' : '排单，以及它的收款记录和动作关联'}都会一并删除，无法恢复。`, confirmText: isMakeup ? '删除约妆' : '删除排单', danger: true });
   if (!ok) return;
   try {
     await api(`/api/orders/${orderId}`, { method: 'DELETE' });
@@ -7400,7 +7405,7 @@ async function deleteOrder(orderId) {
   }
   state.modal = null;
   await refresh();
-  toast(isMakeup ? '妆约已删除' : '排单已删除');
+  toast(isMakeup ? '约妆已删除' : '排单已删除');
 }
 
 async function savePayment(form) {
@@ -7496,11 +7501,11 @@ async function saveOrderForm(form) {
   if (id) {
     state.modal = { type: 'order', id: saved.id, paymentOpen: false };
     await refresh();
-    toast(isMakeup ? '妆约已更新' : '排单已更新');
+    toast(isMakeup ? '约妆已更新' : '排单已更新');
   } else {
     state.modal = null;
     await refresh();
-    toast(isMakeup ? '妆约已创建' : `已为「${maskName(saved.clientName)}」创建排单`);
+    toast(isMakeup ? '约妆已创建' : `已为「${maskName(saved.clientName)}」创建排单`);
   }
 }
 
@@ -7785,7 +7790,7 @@ async function viewerDelete() {
     toast(isMakeup ? '已移入案例回收站' : '已移入作品回收站');
     return;
   }
-  const ok = await confirmDialog({ title: isMakeup ? '删除这张妆面参考？' : '删除这个动作？', message: isMakeup ? '原图、标签和妆约中的关联会一起删除，无法恢复。' : `「${pose.title}」的原图、标签、动作集关联以及排单关联都会一起删除，无法恢复。`, confirmText: isMakeup ? '删除参考图' : '删除动作', danger: true });
+  const ok = await confirmDialog({ title: isMakeup ? '删除这张妆面参考？' : '删除这个动作？', message: isMakeup ? '原图、标签和约妆中的关联会一起删除，无法恢复。' : `「${pose.title}」的原图、标签、动作集关联以及排单关联都会一起删除，无法恢复。`, confirmText: isMakeup ? '删除参考图' : '删除动作', danger: true });
   if (!ok) return;
   try {
     await api(`/api/poses/${pose.id}`, { method: 'DELETE' });
@@ -8954,6 +8959,7 @@ function bindEvents() {
   });
 
   document.addEventListener('input', (e) => {
+    if (isMakeup && (e.target.id === 'orderTotal' || e.target.id === 'orderDeposit')) syncOrderPayFromTotal();
     if (isMakeup && e.target.matches('[data-library-filter]')) return makeup.filter(e.target);
     const id = e.target?.id;
     if (!id) return;

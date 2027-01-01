@@ -11,7 +11,7 @@ Gato 是一个摄影排单 + 动作参考 App，包含：
 - **云端更新**：GitHub Releases（仓库 `MaoGato1013/paydan`），APK + 界面热更新 zip + `manifest.json`。
 - **未来云端**：只计划给「共享动作库 / 共享角色库」用；排单、客户、套餐、收款、作品等基本数据必须留在各自手机本地，**不要再引入电脑同步或云同步这些基本数据**。
 
-当前版本（2026-12-31）：**界面 v2.9.0 / webVersionCode 45，APK v2.8.0 / versionCode 15**。
+当前版本（2027-01-01）：**界面 v2.9.1 / webVersionCode 46，APK v2.8.0 / versionCode 15**。
 
 ## 重要目录与地址
 
@@ -20,7 +20,7 @@ Gato 是一个摄影排单 + 动作参考 App，包含：
 | 本机私有工作目录 | `D:\dfy\gato-next`（含签名 keystore 和完整 git 历史；**不要把此 git 历史直接推公开**） |
 | 公开源码仓库 | https://github.com/MaoGato1013/gato （干净导出；main） |
 | 云端更新/Release 仓库 | https://github.com/MaoGato1013/paydan |
-| 最新 Release | https://github.com/MaoGato1013/paydan/releases/tag/v2.9.0 |
+| 最新 Release | https://github.com/MaoGato1013/paydan/releases/tag/v2.9.1 |
 | 线上运行目录（PC） | `D:\dfy\shiguang-studio` |
 | 生产数据 | `D:\dfy\shiguang-studio\data\studio.db` + `data\uploads`（**不要删除/重置/塞测试数据**） |
 | 测试数据 | `D:\dfy\gato-next\.test-data` |
@@ -54,7 +54,7 @@ Gato 是一个摄影排单 + 动作参考 App，包含：
 6. `public/app.js` 顶部更新日志 `CHANGELOG` 加一条
 7. 文档：`README.md`、`使用说明.txt`（保持 CRLF）、`mobile/README.md`、`参考分析-摄影助手.md`、`CREDITS.md`（如有新组件）
 
-当前界面为 2.9.0（webVersionCode 45），APK 为 2.8.0（versionCode 15）。
+当前界面为 2.9.1（webVersionCode 46），APK 为 2.8.0（versionCode 15）。
 
 ## 构建环境（本机）
 
