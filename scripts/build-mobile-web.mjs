@@ -38,7 +38,7 @@ fs.rmSync(WWW, { recursive: true, force: true });
 fs.mkdirSync(WWW, { recursive: true });
 
 // 复用电脑端的界面与逻辑
-for (const f of ['app.js', 'workspaces.mjs', 'makeup.mjs', 'styles.css', 'manifest.webmanifest']) {
+for (const f of ['app.js', 'workspaces.mjs', 'makeup.mjs', 'photo-orders.mjs', 'styles.css', 'manifest.webmanifest']) {
   fs.copyFileSync(path.join(PUBLIC, f), path.join(WWW, f));
 }
 copyDir(path.join(PUBLIC, 'icons'), path.join(WWW, 'icons'));

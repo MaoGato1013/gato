@@ -10,6 +10,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { photoTransition } from './public/photo-orders.mjs';
 import { MAKEUP_STYLES, MAKEUP_COLORS } from './public/workspaces.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { writeZip } from './lib/zip.mjs';
@@ -20,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_DIR = path.join(__dirname, 'seed');
 const APP_ID = 'shiguang-studio';
-const VERSION = '2.9.1';
+const VERSION = '2.10.0';
 const STATUSES = ['pending', 'confirmed', 'shot', 'editing', 'delivered', 'cancelled'];
 const PAY_TYPES = ['deposit', 'balance', 'other'];
 
@@ -281,6 +282,7 @@ function initDb(entry) {
   const orderCols = store().db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
   if (!orderCols.includes('roles')) store().db.exec("ALTER TABLE orders ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
   if (!orderCols.includes('activity')) store().db.exec("ALTER TABLE orders ADD COLUMN activity TEXT NOT NULL DEFAULT ''");
+  if (store().id === 'photo' && !orderCols.includes('workflow')) store().db.exec("ALTER TABLE orders ADD COLUMN workflow TEXT NOT NULL DEFAULT '{}'");
   if (!orderCols.includes('time_fuzzy')) store().db.exec("ALTER TABLE orders ADD COLUMN time_fuzzy TEXT NOT NULL DEFAULT ''");
   if (!orderCols.includes('order_type')) store().db.exec("ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'portrait'");
   // 轻量迁移：动作表复用为「动作库 + 个人作品」，增加 kind（pose/work）与 EXIF
@@ -445,6 +447,7 @@ function getOrder(id) {
     packageId: r.package_id,
     packageName: r.package_name,
     status: r.status,
+    ...(r.workflow ? { workflow: JSON.parse(r.workflow) } : {}),
     totalCents: r.total_cents,
     notes: r.notes,
     roles: parseRolesJson(r.roles),
@@ -487,6 +490,7 @@ function getInfo() {
   return {
     app: APP_ID,
     version: VERSION,
+    photoWorkflow: true,
     port: activePort,
     localUrl: `http://127.0.0.1:${activePort}`,
     lanUrls,
@@ -665,6 +669,37 @@ function normalizeOrderDraft(raw, fallbackDate) {
   };
 }
 
+function orderTransaction(fn) {
+  const db = store().db;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function finishOrderChange(id, from, body) {
+  const order = getOrder(id);
+  if (store().id !== 'photo') return order;
+  let plan;
+  try { plan = photoTransition(order, from, order.status, body); }
+  catch (err) { throw new HttpError(409, err.message); }
+  if (!plan) return order;
+  const db = store().db;
+  if (plan.collect) {
+    const pay = db.prepare('INSERT INTO payments(order_id,type,amount_cents,paid_at,note,created_at) VALUES(?,?,?,?,?,?)')
+      .run(id, 'balance', plan.collect, localDate(), '交付时自动记入尾款', nowIso());
+    plan.workflow.receiptId = Number(pay.lastInsertRowid);
+  }
+  if (plan.remove) db.prepare('DELETE FROM payments WHERE id=? AND order_id=?').run(plan.remove,id);
+  db.prepare('UPDATE orders SET workflow=? WHERE id=?').run(JSON.stringify(plan.workflow),id);
+  return getOrder(id);
+}
+
 function createOrder(body) {
   const d = validateOrderPayload(body);
   const ts = nowIso();
@@ -679,7 +714,7 @@ function createOrder(body) {
     const paidAt = isValidDate(body.depositDate) ? body.depositDate : localDate();
     store().db.prepare('INSERT INTO payments(order_id, type, amount_cents, paid_at, note, created_at) VALUES(?,?,?,?,?,?)').run(id, 'deposit', depositCents, paidAt, '下单时记录的定金', ts);
   }
-  return getOrder(id);
+  return finishOrderChange(id, null, body);
 }
 
 function updateOrder(id, body) {
@@ -689,7 +724,7 @@ function updateOrder(id, body) {
   store().db.prepare(`UPDATE orders SET client_name=?, phone=?, wechat=?, date=?, start_time=?, end_time=?, time_fuzzy=?, order_type=?, location=?, package_id=?, package_name=?, status=?, total_cents=?, notes=?, roles=?, activity=?, updated_at=? WHERE id=?`).run(
     d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, nowIso(), id,
   );
-  return getOrder(id);
+  return finishOrderChange(id, existing.status, body);
 }
 
 function addPayment(orderId, body) {
@@ -1018,13 +1053,13 @@ async function handleApi(req, res, url) {
   /* ---- 排单 ---- */
   if (pathname === '/api/orders' && method === 'POST') {
     const body = await readJson(req);
-    return sendJson(res, 201, { order: createOrder(body) });
+    return sendJson(res, 201, { order: orderTransaction(() => createOrder(body)) });
   }
   if (seg[0] === 'api' && seg[1] === 'orders' && seg.length === 3) {
     const id = Number(seg[2]);
     if (method === 'PUT') {
       const body = await readJson(req);
-      return sendJson(res, 200, { order: updateOrder(id, body) });
+      return sendJson(res, 200, { order: orderTransaction(() => updateOrder(id, body)) });
     }
     if (method === 'DELETE') {
       const existing = getOrder(id);
@@ -1040,12 +1075,15 @@ async function handleApi(req, res, url) {
   }
   if (seg[0] === 'api' && seg[1] === 'orders' && seg[3] === 'status' && seg.length === 4 && method === 'PATCH') {
     const id = Number(seg[2]);
-    const existing = getOrder(id);
-    if (!existing) throw new HttpError(404, '排单不存在');
     const body = await readJson(req);
     if (!STATUSES.includes(body.status)) throw new HttpError(400, '订单状态不正确');
-    store().db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(body.status, nowIso(), id);
-    return sendJson(res, 200, { order: getOrder(id) });
+    const order = orderTransaction(() => {
+      const existing = getOrder(id);
+      if (!existing) throw new HttpError(404, '排单不存在');
+      store().db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(body.status, nowIso(), id);
+      return finishOrderChange(id, existing.status, body);
+    });
+    return sendJson(res, 200, { order });
   }
   if (seg[0] === 'api' && seg[1] === 'orders' && seg[3] === 'payments') {
     const id = Number(seg[2]);

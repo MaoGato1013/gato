@@ -1,3 +1,4 @@
+import { PHOTO_STAGES, previousPhotoStatus, photoTransition } from './photo-orders.mjs';
 import { WORKSPACE_KEY, MAKEUP_STYLES, MAKEUP_COLORS, storedWorkspace } from './workspaces.mjs';
 import { MAKEUP_PAGES, createMakeupViews } from './makeup.mjs';
 
@@ -167,7 +168,7 @@ const state = {
     }
   })(),
   pendingScroll: '',
-  orderUI: { status: 'all', q: '', activity: 'all', type: 'all' },
+  orderUI: { status: isMakeup ? 'all' : 'before', q: '', activity: 'all', type: isMakeup ? 'all' : savedPhotoType() },
   clientUI: { q: '' },
   workUI: { q: '', favorite: false, selecting: false, selected: [] },
   onlineUI: { q: '', mode: 'pose', charPage: 0 },
@@ -519,21 +520,29 @@ async function softRefresh() {
 
 /* ------------------------------ 提示 / 确认 ------------------------------ */
 
-function toast(message, type = 'ok') {
+function toast(message, type = 'ok', undo = null) {
   const root = $('#toastRoot');
   if (!root) return;
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   el.innerHTML = `${icon(type === 'error' ? 'alert' : type === 'info' ? 'info' : 'check')}<span>${esc(message)}</span>`;
+  if (undo) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link toast-undo';
+    button.textContent = '撤销';
+    button.onclick = () => { el.remove(); undo().catch(err => toast(err.message, 'error')); };
+    el.appendChild(button);
+  }
   root.appendChild(el);
   while (root.children.length > 3) root.firstElementChild.remove();
   setTimeout(() => {
     el.classList.add('out');
     setTimeout(() => el.remove(), 260);
-  }, type === 'error' ? 4200 : 2800);
+  }, undo ? 6500 : type === 'error' ? 4200 : 2800);
 }
 
-function confirmDialog({ title = '确认操作', message = '', confirmText = '确定', cancelText = '取消', danger = false } = {}) {
+function confirmDialog({ title = '确认操作', message = '', confirmText = '确定', cancelText = '取消', danger = false, option = '', amountCents = null } = {}) {
   return new Promise((resolve) => {
     const root = $('#confirmRoot');
     state.confirmOpen = true;
@@ -544,6 +553,8 @@ function confirmDialog({ title = '确认操作', message = '', confirmText = '�
           <span class="confirm-icon ${danger ? 'danger' : ''}">${icon(danger ? 'alert' : 'info')}</span>
           <h2>${esc(title)}</h2>
           ${message ? `<p>${esc(message)}</p>` : ''}
+          ${state.privacy && amountCents !== null ? `<details><summary>查看本次金额</summary><p>¥${(amountCents / 100).toLocaleString('zh-CN',{minimumFractionDigits:2})}</p></details>` : ''}
+          ${option ? `<label class="check-row"><input type="checkbox" data-confirm-option>${esc(option)}</label>` : ''}
         </div>
         <div class="modal-foot">
           <button type="button" class="btn ghost" data-cancel>${esc(cancelText)}</button>
@@ -552,18 +563,19 @@ function confirmDialog({ title = '确认操作', message = '', confirmText = '�
       </div>
     </div>`;
     const done = (val) => {
+      const result = val && option ? { checked: root.querySelector('[data-confirm-option]').checked } : val;
       root.style.display = 'none';
       root.innerHTML = '';
       state.confirmOpen = false;
       document.removeEventListener('keydown', onKey, true);
-      resolve(val);
+      resolve(result);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         done(false);
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && !e.target.closest('summary, input, [data-cancel]')) {
         e.preventDefault();
         e.stopPropagation();
         done(true);
@@ -1896,7 +1908,47 @@ function orderTimeRangeText(o, spaced = true) {
   return `${f} · ${range}`;
 }
 
-function orderRowHTML(o) {
+function savedPhotoType() {
+  try {
+    const type = localStorage.getItem('gato-photo-list-type');
+    return ['portrait', 'event'].includes(type) ? type : 'all';
+  } catch { return 'all'; }
+}
+
+const PHOTO_GROUPS = [
+  ['before', '待拍摄', ['pending', 'confirmed']],
+  ['after', '拍后处理', ['shot', 'editing']],
+  ['delivered', '已交付', ['delivered']],
+];
+
+function photoResults(orders) {
+  const { status, q } = state.orderUI;
+  const tabs = PHOTO_GROUPS.map(([id,label,stages]) => {
+    const count = orders.filter(o => stages.includes(o.status)).length;
+    return `<button type="button" class="chip${id === status ? ' on' : ''}" data-action="order-status" data-status="${id}" aria-pressed="${id === status}">${label}<span class="chip-num">${count}</span></button>`;
+  }).join('');
+  const group = PHOTO_GROUPS.find(([id]) => id === status);
+  const show = group ? [group] : PHOTO_GROUPS;
+  const sections = show.flatMap(([id, label, stages]) => {
+    const rows = orders.filter(o => stages.includes(o.status));
+    if (!rows.length) return [];
+    const sorted = id === 'before' ? sortOrdersAsc(rows) : sortOrdersDesc(rows);
+    return `<section class="order-section"><div class="section-head"><h2>${label}</h2><span>${rows.length} 场</span></div>
+      <div class="order-list">${sorted.map(o => orderRowHTML(o, true)).join('')}</div></section>`;
+  });
+  return `<div class="filter-chips photo-stages" role="group" aria-label="拍摄进度">${tabs}</div>${sections.join('') || `<div class="empty-state small"><h3>${q ? '没有符合条件的排单' : '暂无' + (group?.[1] || '') + '排单'}</h3><button type="button" class="btn ghost" data-action="new-order">新增排单</button></div>`}`;
+}
+
+function photoCardControls(o) {
+  const previous = previousPhotoStatus(o);
+  const next = PHOTO_STAGES[PHOTO_STAGES.indexOf(o.status) + 1];
+  const nextLabel = {confirmed:'确认定档', shot:'标记已拍', editing:'开始修图', delivered:'标记交付'};
+  const button = (target, label, primary) => `<button type="button" class="btn ${primary ? 'primary' : 'ghost'} sm" data-action="set-order-status" data-order-id="${o.id}" data-status="${target}">${label}</button>`;
+  return `<div class="photo-card-actions">${previous ? button(previous,'退回' + STATUS[previous].label,false) : ''}${next ? button(next,nextLabel[next],true) : ''}</div>`;
+}
+
+function orderRowHTML(o, controls = false) {
+  const quick = controls === true && !isMakeup && o.status !== 'cancelled';
   const dt = parseDate(o.date);
   const isToday = o.date === todayStr();
   const cancelled = o.status === 'cancelled';
@@ -1911,13 +1963,14 @@ function orderRowHTML(o) {
   return `<article class="order-row${cancelled ? ' is-cancelled' : ''}" data-action="open-order" data-id="${o.id}">
     <div class="date-block"><span class="dow">${isToday ? '今天' : weekdayShort(o.date)}</span><strong>${dt.getDate()}</strong><span class="mon">${dt.getMonth() + 1}月</span></div>
     <div class="order-main">
-      <div class="order-top">${orderTypeBadge(o.orderType)}<h3>${esc(maskName(o.clientName))}</h3>${roles.map((r) => `<span class="role-chip">${esc(r)}</span>`).join('')}${activity ? `<span class="activity-chip">${icon('book')}${esc(activity)}</span>` : ''}${statusPill(o.status)}</div>
+      <div class="order-top">${orderTypeBadge(o.orderType)}<h3>${esc(maskName(o.clientName))}</h3>${roles.map((r) => `<span class="role-chip">${esc(r)}</span>`).join('')}${activity ? `<span class="activity-chip">${icon('book')}${esc(activity)}</span>` : ''}${quick ? `<select class="photo-status-select" data-action="photo-status-menu" data-order-id="${o.id}" aria-label="更改拍摄状态">${PHOTO_STAGES.map(st => `<option value="${st}"${st === o.status ? ' selected' : ''}>${STATUS[st].label}</option>`).join('')}</select>` : statusPill(o.status)}</div>
       <p class="order-meta"><span class="meta-time">${icon('clock')}${esc(orderTimeRangeText(o))}</span><span class="meta-dot">·</span><span class="meta-loc">${icon('pin')}${esc(o.location ? maskLocation(o.location) : '地点待定')}</span></p>
       <div class="order-foot">
         <span class="soft-tag">${esc(o.packageName || '未选套餐')}</span>
-        <span class="order-pay${cleared ? ' clear' : ''}"><strong>${money(o.totalCents)}</strong><em>${esc(payText)}</em></span>
+        <span class="order-pay${cleared ? ' clear' : ''}"><strong>${money(o.totalCents)}</strong><em>${quick && o.balanceCents > 0 ? `待收尾款 ${money(o.balanceCents)}` : esc(payText)}</em></span>
         ${o.poseIds.length ? `<span class="pose-count">${icon('image')}${o.poseIds.length}</span>` : ''}
       </div>
+      ${quick ? photoCardControls(o) : ''}
     </div>
     <span class="order-arrow">${icon('chevron-right')}</span>
   </article>`;
@@ -1951,13 +2004,9 @@ function ordersHTML() {
     actions: `<button type="button" class="btn ghost" data-action="order-trash-open">${icon('trash')}回收站${cancelledOrders().length ? `（${cancelledOrders().length}）` : ''}</button><button type="button" class="btn ghost" data-action="open-voice">${icon('mic')}语音排单</button><button type="button" class="btn ghost" data-action="open-batch-import">${icon('upload')}批量拆单</button><button type="button" class="btn primary" data-action="new-order">${icon('plus')}新增排单</button>`,
   })}
   ${scheduleTabsHTML('orders')}
+  <div class="seg segmented photo-types" role="group" aria-label="排单类型">${[['all','全部'],['portrait','正片'],['event','场照']].map(([type,label]) => `<button type="button" class="${state.orderUI.type === type ? 'on' : ''}" aria-pressed="${state.orderUI.type === type}" data-action="photo-list-type" data-type="${type}">${label}</button>`).join('')}</div>
   <div class="search-row">
     <div class="search-box">${icon('search')}<input id="orderSearch" type="search" placeholder="搜索客户、角色、活动、地点、套餐或备注…" value="${esc(state.orderUI.q)}" autocomplete="off"></div>
-    <select id="orderTypeFilter" class="filter-select" aria-label="按排单类型筛选">
-      <option value="all"${state.orderUI.type === 'all' ? ' selected' : ''}>全部类型</option>
-      <option value="portrait"${state.orderUI.type === 'portrait' ? ' selected' : ''}>正片</option>
-      <option value="event"${state.orderUI.type === 'event' ? ' selected' : ''}>场照</option>
-    </select>
     ${activities.length ? `<select id="orderActivityFilter" class="filter-select" aria-label="按活动筛选">${activityOptions}</select>` : ''}
   </div>
   <div id="orderResults">${orderResultsHTML()}</div>`;
@@ -1978,6 +2027,7 @@ function orderResultsHTML() {
   });
   if (ui.activity !== 'all') base = base.filter((o) => String(o.activity || '') === ui.activity);
   if (ui.type === 'portrait' || ui.type === 'event') base = base.filter((o) => (o.orderType === 'event' ? 'event' : 'portrait') === ui.type);
+  if (!isMakeup) return photoResults(base);
   const counts = { all: base.length };
   for (const s of Object.keys(STATUS)) counts[s] = base.filter((o) => o.status === s).length;
   const chips = STATUS_FILTERS.map((s) => {
@@ -5802,7 +5852,7 @@ function orderFormHTML(m) {
         startTime: d.startTime || '10:00',
         endTime: d.endTime || '11:30',
         timeFuzzy: d.timeFuzzy || '',
-        orderType: rememberedType,
+        orderType: state.route === 'orders' && state.orderUI.type !== 'all' ? state.orderUI.type : rememberedType,
         location: '',
         packageId: '',
         total: '',
@@ -6940,6 +6990,11 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.10.0',
+      tag: '摄影排单',
+      notes: ['按正片和场照切换，直接查看待拍摄、拍后处理和已交付排单。','卡片上可推进或退回拍摄状态，确认交付可记入剩余尾款，退回时可保留或撤销该笔收款。'],
+    },
+    {
       v: 'v2.9.1',
       tag: '约妆尾款',
       notes: ['妆娘板块统一使用「约妆」。新增约妆时自动计算待收尾款，编辑时按累计已收金额重算。'],
@@ -7375,13 +7430,43 @@ async function togglePoseFavorite(id, btnEl) {
   toast(next ? '已收藏' : '已取消收藏');
 }
 
+async function photoStatusOptions(order, status, total, paid) {
+  if (isMakeup) return {};
+  if (!IS_MOBILE_APP && !state.data.info?.photoWorkflow) {
+    toast('请重启桌面服务以加载新版排单功能', 'error');
+    return null;
+  }
+  const opts = { expectedStatus: order?.status ?? null };
+  if (order?.status === status) return opts;
+  if (status === 'delivered') {
+    opts.collectCents = Math.max(0, total - paid);
+    const ok = await confirmDialog({ title:'确认交付？', message: opts.collectCents
+      ? `交付后将记入一笔 ¥${fmtMoney(opts.collectCents)} 的尾款。请确认实际款项已到账。` : '此单没有待收尾款。',
+      amountCents: opts.collectCents || null, confirmText: opts.collectCents ? '确认交付并记收' : '确认交付' });
+    if (!ok) return null;
+  } else if (order?.status === 'delivered') {
+    const payment = order.payments.find(p => p.id === order.workflow?.receiptId);
+    if (payment) {
+      const result = await confirmDialog({ title:`退回到「${STATUS[status].label}」？`,
+        message:'默认保留已收款。若上次误点交付，可同时撤销那笔自动记录。', amountCents: payment.amountCents, option:`撤销交付时记入的尾款 ¥${fmtMoney(payment.amountCents)}`, confirmText:'确认更改' });
+      if (!result) return null;
+      opts.removeReceiptId = result.checked ? payment.id : null;
+    }
+  }
+  return opts;
+}
+
 async function changeOrderStatus(orderId, status) {
+  const order = getOrderById(orderId);
+  if (!order || order.status === status || state.confirmOpen) return;
   if (status === 'cancelled') {
-    const ok = await confirmDialog({ title: isMakeup ? '取消这份约妆？' : '取消这场拍摄？', message: isMakeup ? '取消后仍可在约妆列表中找到并恢复。' : '排单会保留在「历史与已取消」里，之后仍然可以恢复。', confirmText: isMakeup ? '取消约妆' : '取消拍摄', cancelText: '再想想', danger: true });
+    const ok = await confirmDialog({ title: isMakeup ? '取消这份约妆？' : '取消这场拍摄？', message: isMakeup ? '取消后仍可在约妆列表中找到并恢复。' : '取消后可在排单回收站找到并恢复。', confirmText: isMakeup ? '取消约妆' : '取消拍摄', cancelText: '再想想', danger: true });
     if (!ok) return;
   }
+  const options = await photoStatusOptions(order, status, order.totalCents, order.paidCents);
+  if (!options) return;
   try {
-    await api(`/api/orders/${orderId}/status`, { method: 'PATCH', body: { status } });
+    await api(`/api/orders/${orderId}/status`, { method: 'PATCH', body: { status, ...options } });
   } catch (err) {
     toast(err.message, 'error');
     return;
@@ -7389,7 +7474,10 @@ async function changeOrderStatus(orderId, status) {
   if (state.modal?.type === 'order') state.modal.paymentOpen = false;
   if (isMakeup && state.modal?.type === 'shoot' && status === 'delivered') state.modal = { type: 'order', id: orderId, paymentOpen: false };
   await refresh();
-  toast(status === 'cancelled' ? (isMakeup ? '约妆已取消' : '已取消这场拍摄') : `状态已改为「${STATUS[status].label}」`);
+  const undo = !isMakeup && status !== 'cancelled' && !state.modal ? async () => {
+    if (getOrderById(orderId)?.status === status) await changeOrderStatus(orderId, order.status);
+  } : null;
+  toast(status === 'cancelled' ? (isMakeup ? '约妆已取消' : '已取消这场拍摄') : `状态已改为「${STATUS[status].label}」`, 'ok', undo);
 }
 
 async function deleteOrder(orderId) {
@@ -7490,6 +7578,9 @@ async function saveOrderForm(form) {
     const deposit = toCents(vals.deposit);
     if (deposit > 0) payload.depositCents = deposit;
   }
+  const options = await photoStatusOptions(existing, payload.status, payload.totalCents, existing?.paidCents ?? payload.depositCents ?? 0);
+  if (!options) return;
+  Object.assign(payload, options);
   let res;
   try {
     res = await api(id ? `/api/orders/${id}` : '/api/orders', { method: id ? 'PUT' : 'POST', body: payload });
@@ -7932,6 +8023,12 @@ const ACTIONS = {
   copy: (el) => copyText(el.dataset.value || ''),
 
   /* 排单 */
+  'photo-list-type': el => {
+    state.orderUI.type = el.dataset.type;
+    localStorage.setItem('gato-photo-list-type', el.dataset.type);
+    render();
+  },
+  'photo-status-menu': () => {}, // The native select handles the change.
   'order-status': (el) => {
     state.orderUI.status = el.dataset.status || 'all';
     paintOrderResults();
@@ -8949,12 +9046,15 @@ function bindEvents() {
     if (!form) return;
     e.preventDefault();
     const handler = FORMS[form.dataset.form];
-    if (!handler) return;
+    if (!handler || form.dataset.submitting) return;
+    form.dataset.submitting = '1';
     try {
       await handler(form);
     } catch (err) {
       console.error(err);
       toast(err?.message || '操作失败，请重试', 'error');
+    } finally {
+      delete form.dataset.submitting;
     }
   });
 
@@ -9016,6 +9116,14 @@ function bindEvents() {
   });
 
   document.addEventListener('change', (e) => {
+    if (e.target.dataset.action === 'photo-status-menu') {
+      const order = getOrderById(Number(e.target.dataset.orderId));
+      if (!order) return;
+      const next = e.target.value;
+      e.target.value = order.status;
+      changeOrderStatus(order.id, next).catch(err => toast(err.message, 'error'));
+      return;
+    }
     const id = e.target?.id;
     if (!id) return;
     if (id === 'orderPackage') {
@@ -9052,9 +9160,7 @@ function bindEvents() {
     } else if (id === 'orderActivityFilter') {
       state.orderUI.activity = e.target.value || 'all';
       paintOrderResults();
-    } else if (id === 'orderTypeFilter') {
-      state.orderUI.type = e.target.value === 'event' || e.target.value === 'portrait' ? e.target.value : 'all';
-      paintOrderResults();
+
     } else if (id === 'poseTypeFilter') {
       state.poseUI.poseType = e.target.value;
       paintPoseResults();
@@ -9281,7 +9387,7 @@ async function init() {
   if (IS_MOBILE_APP) {
     try {
       await window.SG_MOBILE.init({
-        workspace, makeupStyles: MAKEUP_STYLES, makeupColors: MAKEUP_COLORS,
+        workspace, photoTransition, makeupStyles: MAKEUP_STYLES, makeupColors: MAKEUP_COLORS,
         canPull: () => !state.modal && !state.confirmOpen,
         onStatus: handleMobileStatus,
         onSynced: handleMobileSynced,

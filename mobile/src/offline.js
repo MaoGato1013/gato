@@ -118,7 +118,7 @@
     };
   }
   function mobileInfo() {
-    return { app: 'shiguang-studio', version: '2.9.1', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
+    return { app: 'shiguang-studio', version: '2.10.0', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
   }
 
   /* ------------------------------ IndexedDB ------------------------------ */
@@ -564,6 +564,20 @@
     return payment;
   }
 
+  function finishOrderChange(order, from, body) {
+    recalcOrder(order);
+    if (workspace !== 'photo') return;
+    const plan = hooks.photoTransition(order, from, order.status, body);
+    if (!plan) return;
+    if (plan.collect) {
+      const payment = addPaymentLocal(order, { type: 'balance', amountCents: plan.collect, note: '交付时自动记入尾款' });
+      plan.workflow.receiptId = payment.id;
+    }
+    if (plan.remove) order.payments = order.payments.filter(p => p.id !== plan.remove);
+    order.workflow = plan.workflow;
+    recalcOrder(order);
+  }
+
   async function routeLocal(method, seg, u, body) {
     var now = nowIso();
     // ---- 设置 ----
@@ -588,13 +602,16 @@
         if (deposit > 0) {
           addPaymentLocal(order, { type: 'deposit', amountCents: deposit, paidAt: (body && body.depositDate) || localDate(), note: '下单时记录的定金' }, true);
         }
+        finishOrderChange(order, null, body);
         return { order: orderOut(order) };
       }
       if (seg.length === 3 && method === 'PUT') {
         var o = findOrder(seg[2]);
         if (!o) throw new Error('排单不存在');
         var upd = cleanOrderPayload(body, o);
+        const priorStatus = o.status;
         Object.assign(o, upd);
+        finishOrderChange(o, priorStatus, body);
         o.updatedAt = now;
         recalcOrder(o);
         queueOp({ op: 'updateOrder', orderId: o.id, payload: Object.assign({}, upd) });
@@ -612,7 +629,9 @@
         if (!stO) throw new Error('排单不存在');
         var st = cleanStr(body && body.status, 20);
         if (['pending', 'confirmed', 'shot', 'editing', 'delivered', 'cancelled'].indexOf(st) < 0) throw new Error('订单状态不正确');
+        const priorStatus = stO.status;
         stO.status = st;
+        finishOrderChange(stO, priorStatus, body);
         stO.updatedAt = now;
         queueOp({ op: 'setOrderStatus', orderId: stO.id, status: st });
         return { order: orderOut(stO) };
