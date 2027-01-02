@@ -14368,5 +14368,15 @@ html[data-theme="dark"] .role-card-stats button:hover {
 
 .photo-day-bar { margin: 0 0 14px; }
 .photo-day-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.photo-day-controls input { font: inherit; font-size: 14px; min-width: 0; max-width: 100%; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .photo-day-summary { margin: 8px 0 0; font-size: 14px; }
+
+.booking-month-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+.booking-month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; }
+.booking-month-grid > span { font-size:12px; padding-block:4px; }
+.booking-day { min-height:42px; padding:2px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:inherit; font:inherit; cursor:pointer; }
+.booking-day small { display:block; font-size:11px; }
+.booking-day:disabled { background:transparent; border-color:transparent; opacity:.35; cursor:default; }
+.booking-day[aria-pressed="true"]:enabled { outline:2px solid currentColor; outline-offset:-2px; }
+
+.booking-extra-row { display:flex; align-items:center; gap:6px; margin:6px 0; }
+.booking-extra-row input { flex:1; min-width:0; font:inherit; color:inherit; padding:7px; background:var(--surface); border:1px solid var(--line); border-radius:8px; }

@@ -118,7 +118,7 @@
     };
   }
   function mobileInfo() {
-    return { app: 'shiguang-studio', version: '2.11.0', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
+    return { app: 'shiguang-studio', version: '2.12.0', localUrl: '', lanUrls: [], dataDir: '', platform: 'android', mobile: true };
   }
 
   /* ------------------------------ IndexedDB ------------------------------ */
@@ -513,14 +513,14 @@
     if (!packageName && pkg) packageName = pkg.name;
     var totalCents = b.totalCents !== undefined ? toCents(b.totalCents) : existing ? existing.totalCents : pkg ? pkg.priceCents : 0;
     if (totalCents < 0) throw new Error('订单金额不正确');
+    const schedule = hooks.normalizeSchedule(startTime, endTime, workspace === 'photo' ? pick('extraSlots', existing?.extraSlots || []) : []);
     return {
       clientName: clientName,
       phone: cleanStr(pick('phone', existing ? existing.phone : ''), 60),
       wechat: cleanStr(pick('wechat', existing ? existing.wechat : ''), 60),
       date: date,
-      startTime: startTime,
-      endTime: endTime,
-      timeFuzzy: timeFuzzy,
+      ...schedule,
+      timeFuzzy: schedule.extraSlots.length ? '' : timeFuzzy,
       orderType: orderType,
       location: cleanStr(pick('location', existing ? existing.location : ''), 200),
       packageId: packageId,
@@ -1229,7 +1229,7 @@
   async function otherBusySlots() {
     const other = await idbGet('kv', 'snapshot', workspace === 'photo' ? 'makeup' : 'photo');
     return (other?.orders || []).filter(o => o.status !== 'cancelled')
-      .map(({date, startTime, endTime}) => ({date, startTime, endTime}));
+      .flatMap(o => hooks.orderSlots(o).map(slot => ({date:o.date,...slot})));
   }
 
   async function api(url, opts) {

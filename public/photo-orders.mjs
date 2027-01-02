@@ -36,3 +36,20 @@ export function incomeByMonth(orders) {
   }
   return months;
 }
+
+export function orderSlots(order) {
+  return [{startTime:order.startTime, endTime:order.endTime}, ...(order.extraSlots || [])];
+}
+
+export function normalizeSchedule(startTime, endTime, extraSlots = []) {
+  if (!Array.isArray(extraSlots)) throw new Error('拍摄时间段格式不正确');
+  const validTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const slots = orderSlots({startTime,endTime,extraSlots}).map(slot => {
+    if (!slot || !validTime.test(slot.startTime) || !validTime.test(slot.endTime) || slot.startTime >= slot.endTime) {
+      throw new Error('请填写完整的拍摄时段，结束时间须晚于开始时间');
+    }
+    return {startTime:slot.startTime, endTime:slot.endTime};
+  }).sort((a,b) => a.startTime.localeCompare(b.startTime));
+  if (slots.some((slot,i) => i > 0 && slot.startTime < slots[i-1].endTime)) throw new Error('同一张排单的拍摄时段不能重叠');
+  return {...slots[0], extraSlots:slots.slice(1)};
+}

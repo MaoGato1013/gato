@@ -10,7 +10,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { photoTransition } from './public/photo-orders.mjs';
+import { photoTransition, normalizeSchedule, orderSlots } from './public/photo-orders.mjs';
 import { MAKEUP_STYLES, MAKEUP_COLORS } from './public/workspaces.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { writeZip } from './lib/zip.mjs';
@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SEED_DIR = path.join(__dirname, 'seed');
 const APP_ID = 'shiguang-studio';
-const VERSION = '2.11.0';
+const VERSION = '2.12.0';
 const STATUSES = ['pending', 'confirmed', 'shot', 'editing', 'delivered', 'cancelled'];
 const PAY_TYPES = ['deposit', 'balance', 'other'];
 
@@ -46,7 +46,8 @@ function openStore(entry) {
 function otherBusySlots() {
   const other = store().boards[store().id === 'photo' ? 'makeup' : 'photo'];
   if (!other.db && !fs.existsSync(path.join(other.dir, 'studio.db'))) return [];
-  return openStore(other).db.prepare("SELECT date, start_time AS startTime, end_time AS endTime FROM orders WHERE status != 'cancelled'").all();
+  const rows = openStore(other).db.prepare("SELECT date,start_time AS startTime,end_time AS endTime,extra_slots FROM orders WHERE status != 'cancelled'").all();
+  return rows.flatMap(row => orderSlots({...row, extraSlots:JSON.parse(row.extra_slots)}).map(slot => ({date:row.date,...slot})));
 }
 
 class HttpError extends Error {
@@ -282,6 +283,7 @@ function initDb(entry) {
   const orderCols = store().db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
   if (!orderCols.includes('roles')) store().db.exec("ALTER TABLE orders ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'");
   if (!orderCols.includes('activity')) store().db.exec("ALTER TABLE orders ADD COLUMN activity TEXT NOT NULL DEFAULT ''");
+  if (!orderCols.includes('extra_slots')) store().db.exec("ALTER TABLE orders ADD COLUMN extra_slots TEXT NOT NULL DEFAULT '[]'");
   if (store().id === 'photo' && !orderCols.includes('workflow')) store().db.exec("ALTER TABLE orders ADD COLUMN workflow TEXT NOT NULL DEFAULT '{}'");
   if (!orderCols.includes('time_fuzzy')) store().db.exec("ALTER TABLE orders ADD COLUMN time_fuzzy TEXT NOT NULL DEFAULT ''");
   if (!orderCols.includes('order_type')) store().db.exec("ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'portrait'");
@@ -441,6 +443,7 @@ function getOrder(id) {
     date: r.date,
     startTime: r.start_time,
     endTime: r.end_time,
+    extraSlots: JSON.parse(r.extra_slots),
     timeFuzzy: r.time_fuzzy || '',
     orderType: r.order_type === 'event' ? 'event' : 'portrait',
     location: r.location,
@@ -603,14 +606,16 @@ function validateOrderPayload(body, existing = null) {
     totalCents = 0;
   }
 
+  let schedule;
+  try { schedule = normalizeSchedule(startTime, endTime, store().id === 'photo' ? pick('extraSlots', existing?.extraSlots || []) : []); }
+  catch (err) { throw new HttpError(400, err.message); }
   return {
     clientName,
     phone: cleanStr(pick('phone', existing?.phone || ''), 60),
     wechat: cleanStr(pick('wechat', existing?.wechat || ''), 60),
     date,
-    startTime,
-    endTime,
-    timeFuzzy,
+    ...schedule,
+    timeFuzzy: schedule.extraSlots.length ? '' : timeFuzzy,
     orderType,
     location: cleanStr(pick('location', existing?.location || ''), 200),
     packageId,
@@ -703,9 +708,9 @@ function finishOrderChange(id, from, body) {
 function createOrder(body) {
   const d = validateOrderPayload(body);
   const ts = nowIso();
-  const info = store().db.prepare(`INSERT INTO orders(client_name, phone, wechat, date, start_time, end_time, time_fuzzy, order_type, location, package_id, package_name, status, total_cents, notes, roles, activity, created_at, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, ts, ts,
+  const info = store().db.prepare(`INSERT INTO orders(client_name, phone, wechat, date, start_time, end_time, extra_slots, time_fuzzy, order_type, location, package_id, package_name, status, total_cents, notes, roles, activity, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, JSON.stringify(d.extraSlots), d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, ts, ts,
   );
   const id = Number(info.lastInsertRowid);
   const deposit = Number(body.depositCents || 0);
@@ -721,8 +726,8 @@ function updateOrder(id, body) {
   const existing = getOrder(id);
   if (!existing) throw new HttpError(404, '排单不存在');
   const d = validateOrderPayload(body, existing);
-  store().db.prepare(`UPDATE orders SET client_name=?, phone=?, wechat=?, date=?, start_time=?, end_time=?, time_fuzzy=?, order_type=?, location=?, package_id=?, package_name=?, status=?, total_cents=?, notes=?, roles=?, activity=?, updated_at=? WHERE id=?`).run(
-    d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, nowIso(), id,
+  store().db.prepare(`UPDATE orders SET client_name=?, phone=?, wechat=?, date=?, start_time=?, end_time=?, extra_slots=?, time_fuzzy=?, order_type=?, location=?, package_id=?, package_name=?, status=?, total_cents=?, notes=?, roles=?, activity=?, updated_at=? WHERE id=?`).run(
+    d.clientName, d.phone, d.wechat, d.date, d.startTime, d.endTime, JSON.stringify(d.extraSlots), d.timeFuzzy, d.orderType, d.location, d.packageId, d.packageName, d.status, d.totalCents, d.notes, JSON.stringify(d.roles), d.activity, nowIso(), id,
   );
   return finishOrderChange(id, existing.status, body);
 }

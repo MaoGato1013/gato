@@ -1,4 +1,4 @@
-import { PHOTO_STAGES, previousPhotoStatus, photoTransition, incomeByMonth } from './photo-orders.mjs';
+import { PHOTO_STAGES, previousPhotoStatus, photoTransition, incomeByMonth, normalizeSchedule, orderSlots } from './photo-orders.mjs';
 import { WORKSPACE_KEY, MAKEUP_STYLES, MAKEUP_COLORS, storedWorkspace } from './workspaces.mjs';
 import { MAKEUP_PAGES, createMakeupViews } from './makeup.mjs';
 
@@ -1879,7 +1879,7 @@ function orderRoles(o) {
   return [];
 }
 
-function splitRolesInput(input) {
+function splitRolesInput(input, max = 8) {
   const out = [];
   const seen = new Set();
   for (const raw of String(input || '').split(/[，,、/|;；\n]+/)) {
@@ -1889,7 +1889,7 @@ function splitRolesInput(input) {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(role.slice(0, 30));
-    if (out.length >= 8) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -1902,6 +1902,7 @@ function allRoleNames() {
 }
 
 function orderTimeRangeText(o, spaced = true) {
+  if (o.extraSlots?.length) return orderSlots(o).map(slot => `${slot.startTime}–${slot.endTime}`).join('、');
   const f = String(o.timeFuzzy || '').trim();
   const range = spaced ? `${o.startTime} – ${o.endTime}` : `${o.startTime}–${o.endTime}`;
   if (!f || normalizeDashText(f) === `${o.startTime}–${o.endTime}`) return range;
@@ -1921,33 +1922,64 @@ const PHOTO_GROUPS = [
   ['delivered', '已交付', ['delivered']],
 ];
 
-function photoListDate() {
+function bookingListDate() {
   return state.orderUI.date || todayStr();
 }
 
-function photoDateBar() {
-  const selected = photoListDate();
+function bookedDays() {
+  const days = new Map();
+  for (const o of state.data.orders) {
+    if (o.status === 'cancelled') continue;
+    if (!isMakeup && state.orderUI.type !== 'all' && state.orderUI.type !== (o.orderType || 'portrait')) continue;
+    const day = days.get(o.date) || { total: 0, pending: 0 };
+    day.total++;
+    if (o.status === 'pending' || o.status === 'confirmed') day.pending++;
+    days.set(o.date, day);
+  }
+  return days;
+}
+
+function bookingDateBar() {
+  const selected = bookingListDate();
   const today = todayStr();
   const all = selected === 'all';
   const day = all ? today : selected;
-  const orders = state.data.orders.filter(o => o.date === day && o.status !== 'cancelled' &&
-    (state.orderUI.type === 'all' || (o.orderType === 'event' ? 'event' : 'portrait') === state.orderUI.type));
-  const pending = orders.filter(o => PHOTO_GROUPS[0][2].includes(o.status)).length;
-  return `<div class="photo-day-bar">
-    <div class="photo-day-controls" role="group" aria-label="按拍摄日期查看">
-      <button type="button" class="icon-btn" data-action="photo-date" data-step="-1" aria-label="前一天">${icon('chevron-left')}</button>
-      <input type="date" id="photoListDate" aria-label="选择拍摄日期" value="${all ? '' : esc(selected)}">
-      <button type="button" class="icon-btn" data-action="photo-date" data-step="1" aria-label="后一天">${icon('chevron-right')}</button>
-      <button type="button" class="chip${selected === today ? ' on' : ''}" data-action="photo-date" data-day="today" aria-pressed="${selected === today}">今天</button>
-      <button type="button" class="chip${all ? ' on' : ''}" data-action="photo-date" data-day="all" aria-pressed="${all}">全部日期</button>
-    </div>
-    <p class="photo-day-summary" aria-live="polite">${day === today ? '今天' : fmtDateFull(day)}共 <strong>${orders.length}</strong> 单 · 还剩 <strong>${pending}</strong> 单待拍</p>
-  </div>`;
+  const days = bookedDays();
+  const ordered = [...days.keys()].sort();
+  const prev = ordered.filter(d => d < day).pop();
+  const next = ordered.find(d => d > day);
+  const {total, pending} = days.get(day) || {total:0, pending:0};
+  const arrow = (target, name, glyph) => `<button type="button" class="icon-btn" data-action="booking-date" data-day="${target || ''}" ${target ? '' : 'disabled'} aria-label="${name}">${icon(glyph)}</button>`;
+  return `<div class="photo-day-bar"><div class="photo-day-controls" role="group" aria-label="预约日期">
+    ${arrow(prev, '上一个有单日期', 'chevron-left')}
+    <button type="button" class="btn ghost sm" id="bookingDatePicker" data-action="booking-calendar" aria-haspopup="dialog">${icon('calendar')}${all ? '选择日期' : fmtDateFull(day)}</button>
+    ${arrow(next, '下一个有单日期', 'chevron-right')}
+    <button type="button" class="chip${selected === today ? ' on' : ''}" data-action="booking-date" data-day="today">今天</button>
+    <button type="button" class="chip${all ? ' on' : ''}" data-action="booking-date" data-day="all">全部日期</button>
+    </div><p class="photo-day-summary" aria-live="polite">${day === today ? '今天' : fmtDateFull(day)}${isMakeup ? '共约' : '共'} <strong>${total}</strong> 单 · 还剩 <strong>${pending}</strong> 单${isMakeup ? '未开妆' : '待拍'}</p></div>`;
+}
+
+function bookingCalendarHTML(m) {
+  const days = bookedDays();
+  const first = parseDate(m.month + '-01');
+  const end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const months = [...new Set([m.month,todayStr().slice(0,7), ...[...days.keys()].map(d => d.slice(0,7))])].sort();
+  const cells = Array((first.getDay() + 6) % 7).fill('<span></span>');
+  for (let n = 1; n <= end; n++) {
+    const date = m.month + '-' + pad2(n);
+    const count = days.get(date)?.total;
+    cells.push(`<button type="button" class="booking-day" data-action="booking-date" data-day="${date}" aria-pressed="${date === bookingListDate()}" aria-label="${fmtDateFull(date)}，${count || 0} 单" ${count ? '' : 'disabled'}><strong>${n}</strong>${count ? `<small>${count} 单</small>` : ''}</button>`);
+  }
+  return modalWrap(`<div class="modal-head"><h2>选择${isMakeup ? '约妆' : '拍摄'}日期</h2><button type="button" class="icon-btn" aria-label="关闭" data-action="close-modal">${icon('x')}</button></div>
+    <div class="modal-body"><div class="booking-month-head"><button class="icon-btn" aria-label="上个月" data-action="booking-month" data-step="-1">${icon('chevron-left')}</button>
+    <select id="bookingMonth" aria-label="跳转月份">${months.map(k => `<option value="${k}" ${k === m.month ? 'selected' : ''}>${k}</option>`).join('')}</select>
+    <button class="icon-btn" aria-label="下个月" data-action="booking-month" data-step="1">${icon('chevron-right')}</button></div>
+    <div class="booking-month-grid">${[...'一二三四五六日'].map(w => `<span>${w}</span>`).join('')}${cells.join('')}</div></div>`, 'sm');
 }
 
 function photoResults(orders) {
   const { status, q } = state.orderUI;
-  const date = photoListDate();
+  const date = bookingListDate();
   if (date !== 'all') orders = orders.filter(o => o.date === date);
   const tabs = PHOTO_GROUPS.map(([id,label,stages]) => {
     const count = orders.filter(o => stages.includes(o.status)).length;
@@ -2018,6 +2050,7 @@ function ordersHTML() {
   if (isMakeup) {
     return `${pageHead({ eyebrow: '', title: '约妆', actions: '<button type="button" class="btn primary" data-action="new-order">新增约妆</button>' })}
       ${scheduleTabsHTML('orders')}
+      ${bookingDateBar()}
       <div class="search-row"><label class="search-box">${icon('search')}<input id="orderSearch" type="search" placeholder="搜索客户、角色、妆风、地点或项目" value="${esc(state.orderUI.q)}"></label></div>
       <div id="orderResults">${orderResultsHTML()}</div>`;
   }
@@ -2034,7 +2067,7 @@ function ordersHTML() {
   })}
   ${scheduleTabsHTML('orders')}
   <div class="seg segmented photo-types" role="group" aria-label="排单类型">${[['all','全部'],['portrait','正片'],['event','场照']].map(([type,label]) => `<button type="button" class="${state.orderUI.type === type ? 'on' : ''}" aria-pressed="${state.orderUI.type === type}" data-action="photo-list-type" data-type="${type}">${label}</button>`).join('')}</div>
-  ${photoDateBar()}
+  ${bookingDateBar()}
   <div class="search-row">
     <div class="search-box">${icon('search')}<input id="orderSearch" type="search" placeholder="搜索客户、角色、活动、地点、套餐或备注…" value="${esc(state.orderUI.q)}" autocomplete="off"></div>
     ${activities.length ? `<select id="orderActivityFilter" class="filter-select" aria-label="按活动筛选">${activityOptions}</select>` : ''}
@@ -2058,20 +2091,17 @@ function orderResultsHTML() {
   if (ui.activity !== 'all') base = base.filter((o) => String(o.activity || '') === ui.activity);
   if (ui.type === 'portrait' || ui.type === 'event') base = base.filter((o) => (o.orderType === 'event' ? 'event' : 'portrait') === ui.type);
   if (!isMakeup) return photoResults(base);
-  const counts = { all: base.length };
+  const date = bookingListDate();
+  if (date !== 'all') base = base.filter(o => o.date === date);
+  const counts = { all: base.filter(o => o.status !== 'cancelled').length };
   for (const s of Object.keys(STATUS)) counts[s] = base.filter((o) => o.status === s).length;
   const chips = STATUS_FILTERS.map((s) => {
     const label = s === 'all' ? '全部' : STATUS[s].label;
     return `<button type="button" class="chip${ui.status === s ? ' on' : ''}" data-action="order-status" data-status="${s}">${label}<span class="chip-num">${counts[s] || 0}</span></button>`;
   }).join('');
 
-  const list = ui.status === 'all' ? base : base.filter((o) => o.status === ui.status);
-  const today = todayStr();
-  const isUpcoming = (o) => o.status !== 'cancelled' && o.status !== 'delivered' && o.date >= today;
-  const upcoming = sortOrdersAsc(list.filter(isUpcoming));
-  const history = sortOrdersDesc(list.filter((o) => !isUpcoming(o)));
-  const hasFilter = !!q || ui.status !== 'all' || ui.activity !== 'all' || ui.type !== 'all';
-
+  const list = base.filter(o => ui.status === 'all' ? o.status !== 'cancelled' : o.status === ui.status);
+  const hasFilter = !!q || ui.status !== 'all';
   let body = '';
   if (!allOrders.length) {
     body = `<div class="empty-state big">
@@ -2084,14 +2114,16 @@ function orderResultsHTML() {
     body = `<div class="empty-state">
       <span class="empty-ico">${icon('search')}</span>
       <h3>${isMakeup ? '没有符合条件的约妆' : '没有符合条件的排单'}</h3>
-      <p>换个关键词，或者清空筛选看看全部排单。</p>
+      <p>可切换日期、搜索词或约妆状态。</p>
       <button type="button" class="btn ghost" data-action="order-clear-filters">清空筛选</button>
     </div>`;
   } else {
-    body = `
-      ${upcoming.length ? `<section class="order-section"><div class="section-head"><h2 class="section-title">接下来</h2><span class="section-note">${upcoming.length} 场</span></div><div class="order-list">${upcoming.map(orderRowHTML).join('')}</div></section>` : ''}
-      ${history.length ? `<section class="order-section"><div class="section-head"><h2 class="section-title">历史与已取消</h2><span class="section-note">${history.length} 场</span></div><div class="order-list">${history.map(orderRowHTML).join('')}</div></section>` : ''}
-      ${!upcoming.length && !history.length ? `<div class="empty-state"><h3>这一天还没有安排</h3><p>换一个状态筛选试试。</p></div>` : ''}`;
+    const groups = new Map();
+    for (const order of sortOrdersAsc(list)) {
+      if (!groups.has(order.date)) groups.set(order.date, []);
+      groups.get(order.date).push(order);
+    }
+    body = [...groups].map(([day, orders]) => `<section class="order-section" data-booking-day="${esc(day)}"><div class="section-head"><h2>${fmtDateFull(day)}</h2><span>${orders.length} 单</span></div><div class="order-list">${orders.map(orderRowHTML).join('')}</div></section>`).join('');
   }
   return `<div class="filter-chips">${chips}</div>
     <div class="results-meta"><span>当前 ${list.length} 场${hasFilter ? `（共 ${allOrders.length} 场）` : ''}</span>${hasFilter ? `<button type="button" class="link" data-action="order-clear-filters">清空筛选</button>` : ''}</div>
@@ -3272,7 +3304,7 @@ function calendarHTML() {
       const list = inMonth ? ordersOnDate(ds) : [];
       const chips = list
         .slice(0, 3)
-        .map((o) => `<span class="cal-chip ${STATUS[o.status].cls}" data-action="open-order" data-id="${o.id}" title="${esc(maskName(o.clientName))} ${esc(o.startTime)}–${esc(o.endTime)}">${esc(o.startTime)} ${esc(maskName(o.clientName))}</span>`)
+        .map((o) => `<span class="cal-chip ${STATUS[o.status].cls}" data-action="open-order" data-id="${o.id}" title="${esc(maskName(o.clientName))} ${esc(orderTimeRangeText(o))}">${esc(o.startTime)} ${esc(maskName(o.clientName))}</span>`)
         .join('');
       const dots = list.slice(0, 4).map((o) => `<span class="cal-dot ${STATUS[o.status].cls}"></span>`).join('');
       cells += `<div class="cal-cell${inMonth ? '' : ' out'}${isToday ? ' today' : ''}${list.length ? ' has-orders' : ''}" data-action="open-day" data-date="${ds}">
@@ -3304,7 +3336,7 @@ function calendarHTML() {
               ? list
                   .map(
                     (o) => `<button type="button" class="week-order ${STATUS[o.status].cls}" data-action="open-order" data-id="${o.id}">
-                      <span class="week-time">${esc(o.startTime)} – ${esc(o.endTime)}</span>
+                      <span class="week-time">${esc(orderTimeRangeText(o))}</span>
                       <strong>${esc(maskName(o.clientName))}</strong>
                       <span class="week-sub">${esc(o.packageName || '未选套餐')}</span>
                       <span class="week-loc">${icon('pin')}${esc(o.location ? maskLocation(o.location) : '地点待定')}</span>
@@ -5053,6 +5085,9 @@ function renderModal() {
     case 'order':
       html = orderDetailHTML(m);
       break;
+    case 'bookingCalendar':
+      html = bookingCalendarHTML(m);
+      break;
     case 'orderForm':
       html = isMakeup ? makeup.form(m) : orderFormHTML(m);
       break;
@@ -5250,7 +5285,7 @@ function pickShootOrder() {
   const nowHM = `${pad2(new Date().getHours())}:${pad2(new Date().getMinutes())}`;
   const candidates = sortOrdersAsc(orders.filter((o) => o.status !== 'cancelled' && o.status !== 'delivered' && o.date >= today));
   const todays = candidates.filter((o) => o.date === today);
-  return todays.find((o) => o.startTime <= nowHM && o.endTime >= nowHM) || todays[0] || candidates[0] || null;
+  return todays.find((o) => orderSlots(o).some(slot => slot.startTime <= nowHM && slot.endTime > nowHM)) || todays[0] || candidates[0] || null;
 }
 
 function openShoot(orderId) {
@@ -5567,16 +5602,9 @@ function currentOrderType() {
 /** 场照时段是否已被占用（同一天、未取消、时间有重叠；编辑当前排单时排除自己）。 */
 function eventSlotTaken(slot, date, selfId) {
   const orders = state.data?.orders || [];
-  return orders.some(
-    (o) =>
-      o.id !== selfId &&
-      o.status !== 'cancelled' &&
-      o.date === date &&
-      o.startTime &&
-      o.endTime &&
-      o.startTime < slot.end &&
-      o.endTime > slot.start,
-  );
+  const overlaps = s => s.startTime < slot.end && s.endTime > slot.start;
+  return orders.some(o => o.id !== selfId && o.status !== 'cancelled' && o.date === date && orderSlots(o).some(overlaps))
+    || (state.data.otherBusySlots || []).some(s => s.date === date && overlaps(s));
 }
 
 function timeSummaryText(start, end) {
@@ -5648,9 +5676,9 @@ function timeSheetHTML(date) {
     ? `<div class="time-fuzzy-grid event-slots">${slots
         .map((sl) => {
           const taken = eventSlotTaken(sl, date, selfId);
-          return `<button type="button" class="time-fuzzy-opt event-slot${normalizeDashText(st.fuzzySlot) === sl.label ? ' on' : ''}${taken ? ' taken' : ''}" data-action="time-sheet-slot" data-start="${sl.start}" data-end="${sl.end}" data-label="${sl.label}"${taken ? ' title="该时段已被占用（仍可选择）"' : ''}><strong>${sl.label}</strong></button>`;
+          return `<button type="button" class="time-fuzzy-opt event-slot${st.chosen.includes(sl.label) ? ' on' : ''}${taken ? ' taken' : ''}" data-action="time-sheet-slot" data-start="${sl.start}" data-end="${sl.end}" data-label="${sl.label}"${taken ? ' title="该时段已被占用（仍可选择）"' : ''}><strong>${sl.label}</strong></button>`;
         })
-        .join('')}</div><div class="time-fuzzy-foot">${st.fuzzySlot ? '<button type="button" class="link" data-action="time-sheet-fuzzy-clear">清空时段</button>' : ''}<span class="hint">场照时段 10:00–17:00，每 25 分钟一段；灰色划线表示当天该时段已被占用（仍可选择）；点选后按「确认」会同时带入准确时间。</span></div>`
+        .join('')}</div><div class="time-fuzzy-foot">${st.chosen.length ? '<button type="button" class="link" data-action="time-sheet-fuzzy-clear">清空时段</button>' : ''}<span class="hint">可多选同一天的拍摄时段，再点一次取消。灰色划线表示撞期。</span></div>`
     : `<div class="time-fuzzy-grid">${ORDER_TIME_PRESETS.map(
         (p) => `<button type="button" class="time-fuzzy-opt${st.fuzzyKey === p.key ? ' on' : ''}" data-action="time-sheet-fuzzy" data-key="${p.key}"><strong>${p.label}</strong><em>${p.hint}</em></button>`,
       ).join('')}</div><div class="time-fuzzy-foot">${st.fuzzyKey ? '<button type="button" class="link" data-action="time-sheet-fuzzy-clear">清空模糊时间</button>' : ''}<span class="hint">模糊时间与准确时间是两个独立字段，分别保存；这里选模糊时段不会改动准确时间。</span></div>`;
@@ -5683,7 +5711,7 @@ function timeSheetHTML(date) {
         <button type="button" class="btn xhs-btn sm" data-action="time-sheet-confirm">确认</button>
       </div>
       <div class="time-tabs" role="tablist">
-        <button type="button" class="time-tab${st.tab === 'fuzzy' ? ' on' : ''}" data-action="time-sheet-tab" data-tab="fuzzy">模糊</button>
+        <button type="button" class="time-tab${st.tab === 'fuzzy' ? ' on' : ''}" data-action="time-sheet-tab" data-tab="fuzzy">${st.mode === 'event' ? '场照多选' : '模糊'}</button>
         <button type="button" class="time-tab${st.tab === 'precise' ? ' on' : ''}" data-action="time-sheet-tab" data-tab="precise">精准</button>
       </div>
       <div class="time-sheet-body">${st.tab === 'fuzzy' ? fuzzyHTML : preciseHTML}</div>
@@ -5749,6 +5777,8 @@ function openTimeSheet(preferredTab = '') {
     open: true,
     tab,
     mode,
+    chosen: [slot?.label || (extraSlotValues().length ? `${start}–${end}` : ''), ...extraSlotValues().map(s => `${s.startTime}–${s.endTime}`)].filter(Boolean),
+    slotsChanged: false,
     fuzzyKey: mode === 'event' ? '' : fuzzyPreset ? fuzzyPreset.key : '',
     fuzzySlot: mode === 'event' && slot ? slot.label : '',
     startH: sp.h,
@@ -5787,9 +5817,22 @@ function applyTimeSheet() {
   const hs = $('#orderStartTime');
   const he = $('#orderEndTime');
   const hf = $('#orderTimeFuzzy');
+  if (st.mode === 'event' && st.tab === 'fuzzy' && st.slotsChanged) {
+    const slots = [...new Set(st.chosen)].sort().map(label => {
+      const [startTime,endTime] = label.split('–');
+      return {startTime,endTime};
+    });
+    if (!slots.length) return toast('请选择至少一个时段，或切换到准确时间', 'info');
+    let schedule;
+    try { schedule = normalizeSchedule(slots[0].startTime, slots[0].endTime, slots.slice(1)); }
+    catch (err) { return toast(err.message, 'error'); }
+    start = schedule.startTime;
+    end = schedule.endTime;
+    $('#extraSlots').innerHTML = schedule.extraSlots.map(slotField).join('');
+  }
   if (hs) hs.value = start;
   if (he) he.value = end;
-  if (hf) hf.value = fuzzyLabel;
+  if (hf) hf.value = extraSlotValues().length ? '' : fuzzyLabel;
   updateOrderTimeDisplay();
   closeTimeSheet();
   syncOrderConflict();
@@ -5845,6 +5888,18 @@ function updateOrderTimePresets() {
   });
 }
 
+function roleField(value = '') {
+  return `<div class="booking-extra-row"><input aria-label="角色名称" name="extraRole" maxlength="30" value="${esc(value)}" placeholder="角色 / CN"><button type="button" class="btn ghost sm" data-action="booking-remove" aria-label="移除角色">移除</button></div>`;
+}
+
+function slotField(slot = {}) {
+  return `<div class="booking-extra-row booking-slot"><input type="time" aria-label="额外开始时间" name="extraStart" value="${esc(slot.startTime || '')}" required><span>至</span><input type="time" aria-label="额外结束时间" name="extraEnd" value="${esc(slot.endTime || '')}" required><button type="button" class="btn ghost sm" data-action="booking-remove" aria-label="移除时段">移除</button></div>`;
+}
+
+function extraSlotValues() {
+  return $$('.booking-slot').map(row => ({startTime:row.querySelector('[name=extraStart]').value, endTime:row.querySelector('[name=extraEnd]').value}));
+}
+
 function orderFormHTML(m) {
   const o = m.id ? getOrderById(m.id) : null;
   const d = m.defaults || {};
@@ -5873,7 +5928,7 @@ function orderFormHTML(m) {
         notes: o.notes,
         roles: orderRoles(o).join('、'),
         activity: o.activity || '',
-        clientRole: `${o.clientName}${orderRoles(o).length ? ' / ' + orderRoles(o).join('、') : ''}`,
+        clientRole: o.clientName,
         activityLocation: o.orderType === 'event' ? `${o.activity ? o.activity + ' / ' : ''}${o.location || ''}` : o.location || '',
       }
     : {
@@ -5915,6 +5970,8 @@ function orderFormHTML(m) {
     </div>
     <div class="modal-body">
       <label class="field order-combined-field"><span>客户 / 角色 / CN <i>*</i></span><input id="orderClientRole" name="clientRole" value="${esc(v.clientRole)}" required maxlength="240" placeholder="如：小满 / 胡桃、芙宁娜（用 / 分隔客户与角色）" autocomplete="off"></label>
+      <div id="bookingRoles">${(o ? orderRoles(o) : []).map(roleField).join('')}</div>
+      <button type="button" class="btn ghost sm" data-action="booking-add-role">${icon('plus')}添加角色</button>
       <div class="form-grid two order-grid order-datetime-grid">
         <label class="field"><span>拍摄日期 <i>*</i></span><input id="orderDate" name="date" type="date" value="${esc(v.date)}" required></label>
         <div class="field order-time-compact">
@@ -5932,6 +5989,8 @@ function orderFormHTML(m) {
           <input type="hidden" id="orderType" name="orderType" value="${esc(v.orderType)}">
         </div>
       </div>
+      <div id="extraSlots">${(o?.extraSlots || []).map(slotField).join('')}</div>
+      <button type="button" class="btn ghost sm" data-action="booking-add-slot">${icon('plus')}添加同日时段</button>
       <div id="orderConflict" class="conflict hidden"></div>
       <label class="field order-combined-field" id="orderLocField"><span id="orderLocLabel">${v.orderType === 'event' ? '活动 / 漫展 / 拍摄地点' : '拍摄地点 / 场景'}</span><input id="orderActivityLocation" name="activityLocation" value="${esc(v.activityLocation)}" maxlength="220" placeholder="${v.orderType === 'event' ? '如：CP31 / 西湖边 · 柳浪闻莺（用 / 分隔活动与地点）' : '如：西湖边 · 柳浪闻莺'}" autocomplete="off"></label>
       <div class="form-grid two order-grid" id="orderRowStatus">
@@ -5981,14 +6040,15 @@ function syncOrderConflict() {
     return;
   }
   const selfId = state.modal?.type === 'orderForm' && state.modal.id ? Number(state.modal.id) : null;
-  const conflicts = state.data.orders.filter((o) => o.id !== selfId && o.status !== 'cancelled' && o.date === date && o.startTime < end && o.endTime > start);
-  const other = (state.data.otherBusySlots || []).some(slot => slot.date === date && slot.startTime < end && slot.endTime > start);
+  const slots = [{startTime:start,endTime:end}, ...extraSlotValues()].filter(s => s.startTime && s.endTime && s.endTime > s.startTime);
   const messages = [];
-  if (conflicts.length) {
-    const names = [...new Set(conflicts.map(o => maskName(o.clientName)))].join('、');
-    messages.push(`与「${names}」${conflicts[0].startTime}–${conflicts[0].endTime} 的预约重叠`);
+  for (const slot of slots) {
+    const overlaps = s => s.startTime < slot.endTime && s.endTime > slot.startTime;
+    const matches = state.data.orders.filter(o => o.id !== selfId && o.date === date && o.status !== 'cancelled' && orderSlots(o).some(overlaps));
+    const range = `${slot.startTime}–${slot.endTime}`;
+    if (matches.length) messages.push(`${range} 与「${[...new Set(matches.map(o => maskName(o.clientName)))].join('、')}」的预约重叠`);
+    if ((state.data.otherBusySlots || []).some(s => s.date === date && overlaps(s))) messages.push(`${range} ${isMakeup ? '该时段已有摄影排单' : '该时段已有约妆'}`);
   }
-  if (other) messages.push(isMakeup ? '该时段已有摄影排单' : '该时段已有约妆');
   box.classList.toggle('hidden', !messages.length);
   box.innerHTML = messages.length ? `${icon('alert')}<span>${esc(messages.join('。'))}，仍可保存。</span>` : '';
 }
@@ -7022,6 +7082,11 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.12.0',
+      tag: '有单日历与多时段',
+      notes: ['约妆可按日期查看当天总数和未开妆数。两个工作台的日期箭头跳到有单日，月历标出每天的单数。','摄影排单可添加同日多个时段和多个角色。各时段分别检查撞期，整单共用一套收款。'],
+    },
+    {
       v: 'v2.11.0',
       tag: '按日期查看排单',
       notes: ['摄影排单默认显示今天，可切换日期或按天查看全部排单。顶部显示所选类型的当日总单数和剩余待拍数。'],
@@ -7618,7 +7683,9 @@ async function saveOrderForm(form) {
   const rawClientRole = String(vals.clientRole || '').trim();
   const [clientNamePart, rolesPart] = splitCombinedField(rawClientRole, false);
   const clientNameValue = clientNamePart || rawClientRole;
-  const rolesValue = clientNamePart ? splitRolesInput(rolesPart || '') : [];
+  const rolesText = [clientNamePart ? rolesPart : '', ...new FormData(form).getAll('extraRole')].filter(Boolean).join('、');
+  const rolesValue = splitRolesInput(rolesText, 9);
+  if (rolesValue.length > 8) return toast('每单最多可填写 8 个角色', 'error');
   const orderType = vals.orderType === 'event' ? 'event' : 'portrait';
   let activityPart = '';
   let locationPart = '';
@@ -7644,6 +7711,7 @@ async function saveOrderForm(form) {
     roles: rolesValue,
     activity: isMakeup ? String(vals.makeupStyle || '').trim() : activityPart,
   };
+  if (!isMakeup) Object.assign(payload, normalizeSchedule(payload.startTime, payload.endTime, extraSlotValues()));
   if (!id) {
     const deposit = toCents(vals.deposit);
     if (deposit > 0) payload.depositCents = deposit;
@@ -8093,12 +8161,33 @@ const ACTIONS = {
   copy: (el) => copyText(el.dataset.value || ''),
 
   /* 排单 */
-  'photo-date': el => {
-    const base = photoListDate() === 'all' ? todayStr() : photoListDate();
-    const date = el.dataset.step ? ymd(addDays(parseDate(base), Number(el.dataset.step))) : el.dataset.day;
-    state.orderUI.date = date === 'today' ? '' : date;
+  'booking-calendar': () => {
+    const day = bookingListDate();
+    state.modal = { type:'bookingCalendar', month:(day === 'all' ? todayStr() : day).slice(0,7) };
+    renderModal();
+  },
+  'booking-month': el => {
+    const m = state.modal;
+    if (m?.type !== 'bookingCalendar') return;
+    const d = parseDate(m.month + '-01');
+    d.setMonth(d.getMonth() + Number(el.dataset.step));
+    m.month = ymd(d).slice(0,7);
+    renderModal();
+  },
+  'booking-date': el => {
+    const day = el.dataset.day;
+    if (!['all','today'].includes(day) && !bookedDays().has(day)) return;
+    state.orderUI.date = day === 'today' ? '' : day;
+    if (state.modal?.type === 'bookingCalendar') state.modal = null;
     render();
   },
+  'booking-add-role': () => {
+    if ($$('[name=extraRole]').length >= 8) return toast('每单最多可填写 8 个角色', 'info');
+    $('#bookingRoles').insertAdjacentHTML('beforeend', roleField());
+    $('#bookingRoles .booking-extra-row:last-child input').focus();
+  },
+  'booking-add-slot': () => $('#extraSlots').insertAdjacentHTML('beforeend', slotField()),
+  'booking-remove': el => { el.closest('.booking-extra-row')?.remove(); syncOrderConflict(); },
   'photo-list-type': el => {
     state.orderUI.type = el.dataset.type;
     localStorage.setItem('gato-photo-list-type', el.dataset.type);
@@ -8129,7 +8218,7 @@ const ACTIONS = {
     openPoseViewer(id, back ? [id] : makeup.galleryItems().map(p => p.id), back);
   },
   'new-order': (el) => {
-    const date = !isMakeup && state.route === 'orders' && photoListDate() !== 'all' ? photoListDate() : '';
+    const date = state.route === 'orders' && bookingListDate() !== 'all' ? bookingListDate() : '';
     openOrderForm(null, { date: el.dataset.date || date });
   },
   'toggle-theme': () => toggleTheme(),
@@ -8347,18 +8436,16 @@ const ACTIONS = {
     const start = el.dataset.start || '';
     const end = el.dataset.end || '';
     if (!start || !end) return;
-    const sp = parseHmTime(start);
-    const ep = parseHmTime(end);
-    Object.assign(timeSheetState, {
-      fuzzySlot: el.dataset.label || `${start}–${end}`,
-      startH: sp.h,
-      startM: sp.m,
-      endH: ep.h,
-      endM: ep.m,
-    });
+    const st = timeSheetState;
+    const label = el.dataset.label;
+    st.chosen = st.chosen.includes(label) ? st.chosen.filter(v => v !== label) : [...st.chosen, label];
+    st.slotsChanged = true;
+    st.fuzzySlot = st.chosen[0] || '';
     renderTimeSheet();
   },
   'time-sheet-fuzzy-clear': () => {
+    timeSheetState.chosen = [];
+    timeSheetState.slotsChanged = true;
     timeSheetState.fuzzyKey = '';
     timeSheetState.fuzzySlot = '';
     renderTimeSheet();
@@ -9195,11 +9282,12 @@ function bindEvents() {
   });
 
   document.addEventListener('change', (e) => {
+    if (e.target.closest('.booking-slot')) { syncOrderConflict(); return; }
     const id = e.target?.id;
     if (!id) return;
-    if (id === 'photoListDate') {
-      state.orderUI.date = e.target.value || 'all';
-      render();
+    if (id === 'bookingMonth' && state.modal?.type === 'bookingCalendar') {
+      state.modal.month = e.target.value;
+      renderModal();
     } else if (id === 'orderPackage') {
       const pkg = getPackage($('#orderPackage')?.value);
       if (pkg) {
@@ -9461,7 +9549,7 @@ async function init() {
   if (IS_MOBILE_APP) {
     try {
       await window.SG_MOBILE.init({
-        workspace, photoTransition, makeupStyles: MAKEUP_STYLES, makeupColors: MAKEUP_COLORS,
+        workspace, photoTransition, normalizeSchedule, orderSlots, makeupStyles: MAKEUP_STYLES, makeupColors: MAKEUP_COLORS,
         canPull: () => !state.modal && !state.confirmOpen,
         onStatus: handleMobileStatus,
         onSynced: handleMobileSynced,
