@@ -55,6 +55,7 @@ APK 成品在 `../apk/Gato-v2.8.0.apk`；`../public/download/gato.apk` 是同一
 - **压缩包解压**：页面内 `libarchive.js`（WebAssembly）在 WebView 中本地解压 ZIP/RAR/7z，`worker-bundle.js` 与 `libarchive.wasm` 由 `shouldInterceptRequest` 从 assets/热更新目录提供；`MainActivity.guessMime` 增加 `.mjs`（JS）、`.wasm`（application/wasm）。
 - **本地姿态分析**：`vendor/human/human.esm.js`（2MB）+ `models/movenet-lightning.json/.bin`（4.6MB）随 APK/热更新包分发，纯前端 CPU 推理，不需要网络与 Key。
 - **App 内搜索直达（v2.1.1，v2.1.2 修复包可见性）**：`GatoNative.openSearchApp(platform, query)`：`douyin` 尝试 `snssdk1128://search?keyword=...` / `snssdk1128://search/result?keyword=...`（优先 `com.ss.android.ugc.aweme`，再尝试极速版）；`xhs` 尝试 `xhsdiscover://search/result?keyword=...` / `xhsdiscover://search?keyword=...` / `xhsdiscover://home/search_result?keyword=...`（`com.xingin.xhs`）。深链无法解析时打开已安装 App 并把搜索词写入系统剪贴板；App 未安装时回退浏览器。返回 `{ok, via: search|app|web, message}`。Android 11+ 必须在 Manifest 的 `<queries>` 中声明 `com.ss.android.ugc.aweme`、`com.ss.android.ugc.aweme.lite`、`com.xingin.xhs` 与 `snssdk1128` / `xhsdiscover` scheme，否则系统会隐藏已安装 App，导致只能退回浏览器；v2.1.2 已补上。
+- **界面 v2.10.2（49）** 标记已拍摄后停留在待拍摄列表，可继续处理下一单。
 - **界面 v2.10.1（48）** 摄影卡片逐级切换、自动跟随。交付尾款计入当月收入。
 - **界面 v2.10.0（47）** 摄影排单卡片支持快速改状态、交付收尾款和退回。
 - **界面 v2.9.1（46）** 新增约妆自动计算尾款，编辑约妆时扣除累计已收款。
