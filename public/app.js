@@ -6991,6 +6991,11 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.10.3',
+      tag: '拍后处理列表',
+      notes: ['退回已定档后停留在拍后处理列表。点撤销可恢复已拍摄状态。'],
+    },
+    {
       v: 'v2.10.2',
       tag: '待拍摄列表',
       notes: ['在待拍摄列表标记已拍摄后，可继续处理下一单。已拍的排单可在拍后处理中查看。'],
@@ -7474,7 +7479,9 @@ async function changeOrderStatus(orderId, status) {
     const ok = await confirmDialog({ title: isMakeup ? '取消这份约妆？' : '取消这场拍摄？', message: isMakeup ? '取消后仍可在约妆列表中找到并恢复。' : '取消后可在排单回收站找到并恢复。', confirmText: isMakeup ? '取消约妆' : '取消拍摄', cancelText: '再想想', danger: true });
     if (!ok) return;
   }
-  const keepQueue = state.orderUI.status === 'before' && order.status === 'confirmed' && status === 'shot';
+  const keepQueue =
+    (state.orderUI.status === 'before' && order.status === 'confirmed' && status === 'shot') ||
+    (state.orderUI.status === 'after' && order.status === 'shot' && status === 'confirmed');
   const followCard = !isMakeup && state.route === 'orders' && !state.modal && !keepQueue;
   const options = await photoStatusOptions(order, status, order.totalCents, order.paidCents);
   if (!options) return;
