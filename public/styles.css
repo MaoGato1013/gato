@@ -14365,3 +14365,8 @@ html[data-theme="dark"] .role-card-stats button:hover {
 .photo-types button { min-width: 60px; }
 .photo-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .toast-undo { pointer-events: auto; color: inherit; text-decoration: underline; }
+
+.photo-day-bar { margin: 0 0 14px; }
+.photo-day-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.photo-day-controls input { font: inherit; font-size: 14px; min-width: 0; max-width: 100%; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.photo-day-summary { margin: 8px 0 0; font-size: 14px; }

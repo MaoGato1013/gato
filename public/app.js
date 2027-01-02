@@ -856,6 +856,7 @@ function render({ focus = true } = {}) {
   const prevScrollTop = scroller ? scroller.scrollTop : 0;
   const prevScrollY = window.scrollY;
   const routeChanged = state.lastRoute !== state.route;
+  if (routeChanged && state.lastRoute === 'orders') delete state.orderUI.date;
 
   // Capture previous Dock & Mobile Bottom-Nav active geometry before DOM re-render
   let prevDock = null;
@@ -1920,21 +1921,50 @@ const PHOTO_GROUPS = [
   ['delivered', '已交付', ['delivered']],
 ];
 
+function photoListDate() {
+  return state.orderUI.date || todayStr();
+}
+
+function photoDateBar() {
+  const selected = photoListDate();
+  const today = todayStr();
+  const all = selected === 'all';
+  const day = all ? today : selected;
+  const orders = state.data.orders.filter(o => o.date === day && o.status !== 'cancelled' &&
+    (state.orderUI.type === 'all' || (o.orderType === 'event' ? 'event' : 'portrait') === state.orderUI.type));
+  const pending = orders.filter(o => PHOTO_GROUPS[0][2].includes(o.status)).length;
+  return `<div class="photo-day-bar">
+    <div class="photo-day-controls" role="group" aria-label="按拍摄日期查看">
+      <button type="button" class="icon-btn" data-action="photo-date" data-step="-1" aria-label="前一天">${icon('chevron-left')}</button>
+      <input type="date" id="photoListDate" aria-label="选择拍摄日期" value="${all ? '' : esc(selected)}">
+      <button type="button" class="icon-btn" data-action="photo-date" data-step="1" aria-label="后一天">${icon('chevron-right')}</button>
+      <button type="button" class="chip${selected === today ? ' on' : ''}" data-action="photo-date" data-day="today" aria-pressed="${selected === today}">今天</button>
+      <button type="button" class="chip${all ? ' on' : ''}" data-action="photo-date" data-day="all" aria-pressed="${all}">全部日期</button>
+    </div>
+    <p class="photo-day-summary" aria-live="polite">${day === today ? '今天' : fmtDateFull(day)}共 <strong>${orders.length}</strong> 单 · 还剩 <strong>${pending}</strong> 单待拍</p>
+  </div>`;
+}
+
 function photoResults(orders) {
   const { status, q } = state.orderUI;
+  const date = photoListDate();
+  if (date !== 'all') orders = orders.filter(o => o.date === date);
   const tabs = PHOTO_GROUPS.map(([id,label,stages]) => {
     const count = orders.filter(o => stages.includes(o.status)).length;
     return `<button type="button" class="chip${id === status ? ' on' : ''}" data-action="order-status" data-status="${id}" aria-pressed="${id === status}">${label}<span class="chip-num">${count}</span></button>`;
   }).join('');
   const group = PHOTO_GROUPS.find(([id]) => id === status);
-  const show = group ? [group] : PHOTO_GROUPS;
-  const sections = show.flatMap(([id, label, stages]) => {
-    const rows = orders.filter(o => stages.includes(o.status));
-    if (!rows.length) return [];
-    const sorted = id === 'before' ? sortOrdersAsc(rows) : sortOrdersDesc(rows);
-    return `<section class="order-section"><div class="section-head"><h2>${label}</h2><span>${rows.length} 场</span></div>
-      <div class="order-list">${sorted.map(o => orderRowHTML(o, true)).join('')}</div></section>`;
-  });
+  const byDate = new Map();
+  const rows = orders.filter(o => group ? group[2].includes(o.status) : o.status !== 'cancelled');
+  for (const order of sortOrdersAsc(rows)) {
+    if (!byDate.has(order.date)) byDate.set(order.date, []);
+    byDate.get(order.date).push(order);
+  }
+  const days = [...byDate.entries()];
+  if (status === 'after' || status === 'delivered') days.reverse();
+  const sections = days.map(([day, items]) => `<section class="order-section" data-shoot-date="${esc(day)}">
+    <div class="section-head"><h2>${date === 'all' ? fmtDateFull(day) : group?.[1] || '排单'}</h2><span>${items.length} 单</span></div>
+    <div class="order-list">${items.map(o => orderRowHTML(o, true)).join('')}</div></section>`);
   return `<div class="filter-chips photo-stages" role="group" aria-label="拍摄进度">${tabs}</div>${sections.join('') || `<div class="empty-state small"><h3>${q ? '没有符合条件的排单' : '暂无' + (group?.[1] || '') + '排单'}</h3><button type="button" class="btn ghost" data-action="new-order">新增排单</button></div>`}`;
 }
 
@@ -2004,6 +2034,7 @@ function ordersHTML() {
   })}
   ${scheduleTabsHTML('orders')}
   <div class="seg segmented photo-types" role="group" aria-label="排单类型">${[['all','全部'],['portrait','正片'],['event','场照']].map(([type,label]) => `<button type="button" class="${state.orderUI.type === type ? 'on' : ''}" aria-pressed="${state.orderUI.type === type}" data-action="photo-list-type" data-type="${type}">${label}</button>`).join('')}</div>
+  ${photoDateBar()}
   <div class="search-row">
     <div class="search-box">${icon('search')}<input id="orderSearch" type="search" placeholder="搜索客户、角色、活动、地点、套餐或备注…" value="${esc(state.orderUI.q)}" autocomplete="off"></div>
     ${activities.length ? `<select id="orderActivityFilter" class="filter-select" aria-label="按活动筛选">${activityOptions}</select>` : ''}
@@ -4990,7 +5021,7 @@ function runCommandItem(index) {
     state.modal = { type: 'order', id: it.id };
     renderModal();
   } else if (it.kind === 'client') {
-    state.orderUI = { status: 'all', q: it.name, activity: 'all', type: 'all' };
+    state.orderUI = { status: 'all', q: it.name, activity: 'all', type: 'all', date: 'all' };
     navigate('orders');
   } else if (it.kind === 'pose') {
     openPoseViewer(it.id, [it.id]);
@@ -6991,6 +7022,11 @@ function onboardingHTML(m) {
 function changelogHTML() {
   const items = [
     {
+      v: 'v2.11.0',
+      tag: '按日期查看排单',
+      notes: ['摄影排单默认显示今天，可切换日期或按天查看全部排单。顶部显示所选类型的当日总单数和剩余待拍数。'],
+    },
+    {
       v: 'v2.10.3',
       tag: '拍后处理列表',
       notes: ['退回已定档后停留在拍后处理列表。点撤销可恢复已拍摄状态。'],
@@ -8057,6 +8093,12 @@ const ACTIONS = {
   copy: (el) => copyText(el.dataset.value || ''),
 
   /* 排单 */
+  'photo-date': el => {
+    const base = photoListDate() === 'all' ? todayStr() : photoListDate();
+    const date = el.dataset.step ? ymd(addDays(parseDate(base), Number(el.dataset.step))) : el.dataset.day;
+    state.orderUI.date = date === 'today' ? '' : date;
+    render();
+  },
   'photo-list-type': el => {
     state.orderUI.type = el.dataset.type;
     localStorage.setItem('gato-photo-list-type', el.dataset.type);
@@ -8072,7 +8114,7 @@ const ACTIONS = {
   },
   'client-orders': (el) => {
     const name = el.dataset.name || '';
-    state.orderUI = { status: 'all', q: name, activity: 'all', type: 'all' };
+    state.orderUI = { status: 'all', q: name, activity: 'all', type: 'all', date: 'all' };
     if (state.route === 'orders') {
       render();
     } else {
@@ -8086,7 +8128,10 @@ const ACTIONS = {
     const back = orderId ? {type:'shoot', orderId, index:0} : null;
     openPoseViewer(id, back ? [id] : makeup.galleryItems().map(p => p.id), back);
   },
-  'new-order': (el) => openOrderForm(null, { date: el.dataset.date || '' }),
+  'new-order': (el) => {
+    const date = !isMakeup && state.route === 'orders' && photoListDate() !== 'all' ? photoListDate() : '';
+    openOrderForm(null, { date: el.dataset.date || date });
+  },
   'toggle-theme': () => toggleTheme(),
   'set-theme': (el) => setTheme(el.dataset.theme === 'dark' ? 'dark' : 'light'),
   'toggle-privacy': () => togglePrivacy(),
@@ -8176,6 +8221,7 @@ const ACTIONS = {
     toast(`已把「${role}」加入在线搜索词，可继续点标签组合`, 'ok');
   },
   'role-to-orders': (el) => {
+    state.orderUI.date = 'all';
     state.orderUI.q = el.dataset.role || '';
     state.orderUI.status = 'all';
     state.orderUI.activity = 'all';
@@ -9151,7 +9197,10 @@ function bindEvents() {
   document.addEventListener('change', (e) => {
     const id = e.target?.id;
     if (!id) return;
-    if (id === 'orderPackage') {
+    if (id === 'photoListDate') {
+      state.orderUI.date = e.target.value || 'all';
+      render();
+    } else if (id === 'orderPackage') {
       const pkg = getPackage($('#orderPackage')?.value);
       if (pkg) {
         const total = $('#orderTotal');
